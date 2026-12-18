@@ -1,11 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { Injectable } from "@nestjs/common";
 import type { Organization } from "@ovozai/database";
-import type {
-  AuthSession,
-  CreateOrganizationRequest,
-  OrganizationDto,
-  UpdateOrganizationRequest,
+import {
+  isReservedSlug,
+  type AuthSession,
+  type CreateOrganizationRequest,
+  type OrganizationDto,
+  type UpdateOrganizationRequest,
 } from "@ovozai/contracts";
 import { AuditService } from "../audit/audit.service";
 import { Problems } from "../common/problem.exception";
@@ -14,6 +15,7 @@ import { isUniqueViolation } from "../common/prisma-errors";
 import type { UserPrincipal } from "../common/principal.types";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuthService, type RequestContext } from "../auth/auth.service";
+import { TokenService } from "../auth/token.service";
 
 function slugify(input: string): string {
   const base = input
@@ -32,6 +34,7 @@ export class OrganizationsService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly auth: AuthService,
+    private readonly tokens: TokenService,
   ) {}
 
   /** Create an organization, make the caller its OWNER, and re-issue the session. */
@@ -41,10 +44,14 @@ export class OrganizationsService {
     ctx: RequestContext,
   ): Promise<AuthSession> {
     const baseSlug = dto.slug ?? slugify(dto.name);
+    // An explicit slug is validated by the contract; a name-derived one (e.g.
+    // "Demo" → "demo") may still hit a reserved word, so it always gets a suffix.
+    const mustSuffix = isReservedSlug(baseSlug);
 
     let organization: Organization | undefined;
     for (let attempt = 0; attempt < 6 && !organization; attempt += 1) {
-      const slug = attempt === 0 ? baseSlug : `${baseSlug}-${randomBytes(3).toString("hex")}`;
+      const slug =
+        attempt === 0 && !mustSuffix ? baseSlug : `${baseSlug}-${randomBytes(3).toString("hex")}`;
       try {
         organization = await this.prisma.base.$transaction(async (tx) => {
           const org = await tx.organization.create({ data: { name: dto.name, slug } });
@@ -122,6 +129,13 @@ export class OrganizationsService {
       where: { id: organizationId },
       data: { deletedAt: new Date(), status: "SUSPENDED" },
     });
+    // Kill every live session pointed at the deleted org (and denylist their
+    // access tokens) so no member keeps acting in it until their tokens expire.
+    const sessions = await this.prisma.base.session.findMany({
+      where: { organizationId, status: "ACTIVE" },
+      select: { id: true },
+    });
+    await Promise.all(sessions.map((s) => this.tokens.revokeSession(s.id)));
     await this.audit.record({
       organizationId,
       actorType: "USER",
@@ -129,6 +143,7 @@ export class OrganizationsService {
       action: "organization.delete",
       targetType: "Organization",
       targetId: organizationId,
+      metadata: { revokedSessions: sessions.length },
       ip: ctx.ip,
     });
   }

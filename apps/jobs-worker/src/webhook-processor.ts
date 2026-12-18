@@ -1,14 +1,21 @@
 import { createHmac } from "node:crypto";
 import type { WebhookJob } from "@ovozai/contracts";
 import type { PrismaClient } from "@ovozai/database";
+import { UnsafeWebhookTargetError, assertSafeWebhookTarget, type HostLookup } from "./ssrf-guard";
 
 export interface WebhookProcessorDeps {
   prisma: PrismaClient;
+  /** Allow private/loopback targets (local dev only; WEBHOOK_ALLOW_PRIVATE_HOSTS=true). */
+  allowPrivateHosts?: boolean;
+  /** DNS resolver override (tests). */
+  lookup?: HostLookup;
 }
 
 export interface WebhookProcessResult {
   status: "succeeded" | "failed" | "skipped";
   responseStatus?: number;
+  /** Why a delivery failed terminally (also stored as `lastError`). */
+  reason?: string;
 }
 
 /**
@@ -33,11 +40,40 @@ export async function processWebhookJob(
     where: { id: delivery.endpointId },
   });
   if (!endpoint || endpoint.status !== "ACTIVE" || endpoint.deletedAt) {
+    const reason = "endpoint missing or disabled";
     await prisma.webhookDelivery.update({
       where: { id: delivery.id },
-      data: { status: "FAILED", attempts: delivery.attempts + 1, lastAttemptAt: new Date() },
+      data: {
+        status: "FAILED",
+        attempts: delivery.attempts + 1,
+        lastAttemptAt: new Date(),
+        lastError: reason,
+      },
     });
-    return { status: "failed" };
+    return { status: "failed", reason };
+  }
+
+  // SSRF guard: refuse targets that resolve to private/loopback/metadata
+  // addresses. Terminal — mark FAILED with the reason and don't retry.
+  try {
+    await assertSafeWebhookTarget(endpoint.url, {
+      allowPrivateHosts: deps.allowPrivateHosts,
+      lookup: deps.lookup,
+    });
+  } catch (error) {
+    if (!(error instanceof UnsafeWebhookTargetError)) throw error; // DNS hiccup → retry
+    const reason = `blocked: ${error.message}`;
+    console.warn(`[jobs-worker] webhook delivery ${delivery.id} ${reason}`);
+    await prisma.webhookDelivery.update({
+      where: { id: delivery.id },
+      data: {
+        status: "FAILED",
+        attempts: delivery.attempts + 1,
+        lastAttemptAt: new Date(),
+        lastError: reason,
+      },
+    });
+    return { status: "failed", reason };
   }
 
   const body = JSON.stringify({
@@ -51,6 +87,7 @@ export async function processWebhookJob(
 
   let responseStatus: number | undefined;
   let ok: boolean;
+  let lastError: string | null = null;
   try {
     const response = await fetch(endpoint.url, {
       method: "POST",
@@ -60,12 +97,22 @@ export async function processWebhookJob(
         "OvozAI-Event": delivery.event,
       },
       body,
+      // Never follow redirects: a 3xx could bounce the request to an internal
+      // address after the SSRF check. A redirect counts as a failed delivery.
+      redirect: "manual",
       signal: AbortSignal.timeout(10_000),
     });
     responseStatus = response.status;
     ok = response.ok;
-  } catch {
+    if (!ok) {
+      lastError =
+        response.status >= 300 && response.status < 400
+          ? `redirect (${response.status}) not followed`
+          : `HTTP ${response.status}`;
+    }
+  } catch (error) {
     ok = false;
+    lastError = `network error: ${error instanceof Error ? error.message : String(error)}`;
   }
 
   await prisma.webhookDelivery.update({
@@ -75,11 +122,14 @@ export async function processWebhookJob(
       attempts: delivery.attempts + 1,
       responseStatus: responseStatus ?? null,
       lastAttemptAt: new Date(),
+      lastError,
     },
   });
 
   if (!ok) {
-    throw new Error(`webhook delivery ${delivery.id} failed (status ${responseStatus ?? "network"})`);
+    throw new Error(
+      `webhook delivery ${delivery.id} failed (status ${responseStatus ?? "network"})`,
+    );
   }
   return { status: "succeeded", responseStatus };
 }

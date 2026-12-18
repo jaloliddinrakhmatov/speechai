@@ -22,6 +22,14 @@ async function bootstrap(): Promise<void> {
     app.useLogger(new StructuredLogger());
   }
 
+  // Behind a PaaS load balancer (Render, Railway, …) the socket peer is the
+  // proxy; trust one hop so `req.ip` is the real client and per-IP auth rate
+  // limits don't collapse every user into one shared bucket.
+  app
+    .getHttpAdapter()
+    .getInstance()
+    .set("trust proxy", Number(config.get("TRUST_PROXY_HOPS") ?? 1));
+
   // Correlation id on every request/response (before anything else).
   app.use(requestIdMiddleware);
 

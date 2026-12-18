@@ -569,6 +569,7 @@ model Customer {
 
   @@index([organizationId])
   @@index([organizationId, phoneE164])
+  @@index([organizationId, createdAt])
   @@map("customers")
 }
 
@@ -645,6 +646,7 @@ model Call {
 
   @@index([organizationId])
   @@index([organizationId, status, startedAt])
+  @@index([organizationId, startedAt])
   @@map("calls")
 }
 
@@ -787,6 +789,8 @@ model WebhookDelivery {
   attempts       Int                   @default(0)
   responseStatus Int?                  @map("response_status")
   lastAttemptAt  DateTime?             @map("last_attempt_at")
+  /// Why the last attempt failed (e.g. SSRF-blocked target), for operators.
+  lastError      String?               @map("last_error")
   createdAt      DateTime              @default(now()) @map("created_at")
   updatedAt      DateTime              @updatedAt @map("updated_at")
 
@@ -903,6 +907,7 @@ model Notification {
 
   @@index([organizationId])
   @@index([organizationId, event])
+  @@index([organizationId, createdAt])
   @@map("notifications")
 }
 

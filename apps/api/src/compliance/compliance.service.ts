@@ -15,6 +15,14 @@ import { PrismaService } from "../prisma/prisma.service";
 import { STORAGE_PROVIDER } from "../calls/storage.provider";
 import { RetentionQueue } from "./retention.queue";
 
+/** Replacement text for erased free-text fields that must stay non-null. */
+const ERASED_TEXT = "[erased]";
+
+/** True for a real caller number (not the no-caller-ID placeholder or an erased token). */
+function isRealPhone(phone: string): boolean {
+  return /^\+\d{4,}$/.test(phone) && !/^\+0+$/.test(phone);
+}
+
 /**
  * Data-protection operations (Phase 7, docs/COMPLIANCE.md §3): per-organization
  * retention policy, right-to-erasure of a customer's personal data, and triggering
@@ -95,9 +103,16 @@ export class ComplianceService {
     const customer = await this.prisma.tenant.customer.findFirst({ where: { id: dto.customerId } });
     if (!customer) throw Problems.notFound("Customer not found.");
 
-    // Capture the affected calls (and their recording keys) up front.
+    // Capture the affected calls (and their recording keys) up front: those linked
+    // to the customer AND those from the customer's number that were never linked
+    // (e.g. calls that ended without a booking). The no-caller-ID placeholder and
+    // an already-erased token are not real numbers, so they never match by phone.
+    const phone = customer.phoneE164;
+    const matchByPhone = isRealPhone(phone);
     const calls = await this.prisma.tenant.call.findMany({
-      where: { customerId: customer.id },
+      where: matchByPhone
+        ? { OR: [{ customerId: customer.id }, { fromE164: phone }] }
+        : { customerId: customer.id },
       select: { id: true, recordingObjectKey: true },
     });
     const callIds = calls.map((c) => c.id);
@@ -131,7 +146,9 @@ export class ComplianceService {
         await this.storage.delete(call.recordingObjectKey);
         deletedRecordings += 1;
       } catch (error) {
-        this.logger.error(`Failed to delete recording ${call.recordingObjectKey}: ${String(error)}`);
+        this.logger.error(
+          `Failed to delete recording ${call.recordingObjectKey}: ${String(error)}`,
+        );
       }
     }
     let redactedCalls = 0;
@@ -140,6 +157,33 @@ export class ComplianceService {
         await this.prisma.tenant.call.updateMany({
           where: { id: { in: callIds } },
           data: { fromE164: null, recordingObjectKey: null, customerId: null },
+        })
+      ).count;
+    }
+
+    // Scrub free text on the customer's appointments (title/notes can carry PII
+    // the caller dictated) and the notification bodies tied to those appointments.
+    // Rows are kept (bookings/ledger integrity); only their content is redacted.
+    const appointments = await this.prisma.tenant.appointment.findMany({
+      where: { customerId: customer.id },
+      select: { id: true },
+    });
+    const appointmentIds = appointments.map((a) => a.id);
+    let redactedAppointments = 0;
+    let redactedNotifications = 0;
+    if (appointmentIds.length > 0) {
+      redactedAppointments = (
+        await this.prisma.tenant.appointment.updateMany({
+          where: { id: { in: appointmentIds } },
+          data: { title: ERASED_TEXT, notes: null },
+        })
+      ).count;
+      redactedNotifications = (
+        await this.prisma.tenant.notification.updateMany({
+          where: {
+            OR: appointmentIds.map((id) => ({ metadata: { path: ["appointmentId"], equals: id } })),
+          },
+          data: { body: ERASED_TEXT, subject: null, recipient: null },
         })
       ).count;
     }
@@ -173,7 +217,7 @@ export class ComplianceService {
       action: "customer.erased",
       targetType: "Customer",
       targetId: customer.id,
-      metadata: { reason: dto.reason, ...result },
+      metadata: { reason: dto.reason, ...result, redactedAppointments, redactedNotifications },
       ip: ctx.ip,
     });
     return result;

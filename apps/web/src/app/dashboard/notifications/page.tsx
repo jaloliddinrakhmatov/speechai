@@ -31,7 +31,7 @@ function preview(body: string): string {
 
 function NotificationRow({ notification }: { notification: NotificationDto }) {
   return (
-    <li className="flex flex-col gap-1 rounded-md border border-border px-4 py-3">
+    <li className="flex flex-col gap-1 rounded-xl border border-border bg-white/[0.015] px-4 py-3 transition-colors hover:bg-white/[0.035]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span className="font-mono text-sm font-medium">{notification.event}</span>
@@ -106,7 +106,9 @@ export default function NotificationsPage() {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Notifications</h1>
+        <h1 className="font-display text-[28px] font-semibold leading-tight tracking-tight text-white">
+          Notifications
+        </h1>
         <p className="mt-1 text-sm text-muted-foreground">
           Email, SMS, and in-app messages sent for this organization, newest first.
         </p>

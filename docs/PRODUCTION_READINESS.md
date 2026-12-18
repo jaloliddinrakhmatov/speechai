@@ -53,7 +53,7 @@ VERIFIED · ⛔ BLOCKED (needs external infra/credentials) · ⚪ NOT IMPLEMENTE
 | Auth (register/login/refresh/logout/switch-org), argon2id, rotating refresh | 🟢 | Phase-2 live smoke + e2e |
 | RBAC (OWNER/ADMIN/MEMBER/VIEWER), deny-by-default | 🟢 | |
 | Multi-tenant isolation (Prisma extension) | 🟢 | Primary guard; verified by tests |
-| **PostgreSQL RLS** (defense-in-depth) | 🟢 | Cross-tenant block verified at the DB with the app guard bypassed |
+| **PostgreSQL RLS** (defense-in-depth) | 🟡 | Policies exist on all tenant tables and the cross-tenant block was verified directly at the DB (`SET ROLE ovozai_app`). **Not enforced at runtime:** the request path still uses the owner connection (`prisma.tenant`/`prisma.base`, which bypass RLS); only `runWithOrgScope` on the `enforced` client honours it, and only when `DATABASE_APP_URL` points at `ovozai_app`. The Prisma tenant extension remains the effective guard. |
 | Organizations / memberships / invitations / API keys / audit log | 🟢 | |
 | AI agents + versioning | 🟢 | |
 | Knowledge base (ingest → chunk → embed → retrieve), UZ/RU/EN | 🟢 | App-side cosine; **pgvector is a future scale upgrade** |
@@ -98,7 +98,9 @@ VERIFIED · ⛔ BLOCKED (needs external infra/credentials) · ⚪ NOT IMPLEMENTE
 ### Security / compliance / ops
 | Area | Status | Notes |
 | --- | --- | --- |
-| RLS + tenant isolation + RBAC + audit log | 🟢 | |
+| Tenant isolation (Prisma extension) + RBAC + audit log | 🟢 | |
+| RLS enforced on the request path | 🟡 | Policies + `ovozai_app` role exist; runtime queries still use the owner connection (see above) |
+| CI (build · typecheck · lint · test) | 🟢 | `.github/workflows/ci.yml` on push/PR to `main` |
 | Secrets never committed (`.env` gitignored) | 🟢 | Field-level encryption / KMS at rest ⚪ |
 | Error handling (RFC 9457 problem+json), graceful degradation | 🟢 | |
 | PII redaction in logs | 🟢 | |
@@ -142,10 +144,10 @@ VERIFIED · ⛔ BLOCKED (needs external infra/credentials) · ⚪ NOT IMPLEMENTE
 | Dimension | Score (1–5) | Why |
 | --- | --- | --- |
 | Application correctness | **4.5** | Core verified, tests green; booking now enforces availability/conflict + reschedule/cancel (live-verified) |
-| Security & tenancy | **4** | RLS + RBAC + audit strong; KMS/backups/residency open |
+| Security & tenancy | **3.5** | App-layer tenancy + RBAC + audit strong; RLS policies exist but aren't on the request path yet; KMS/backups/residency open |
 | Voice (browser) | **3.5** | Real LLM + native TTS work; replies now trimmed to 1–2 sentences (snappier + cheaper); server-side mic STT quality remains the main gap |
 | Voice (real phone/SIP) | **1** | Not wired |
-| Deployability | **1** | No containers/CI/IaC/hosting |
+| Deployability | **2** | CI on push/PR; demo hosted via Render blueprint + Vercel; no production containers/IaC yet |
 | Observability | **3** | Metrics + logs exist; nothing collects them |
 | Compliance/legal | **2** | Controls built; residency + registration + audit pending |
 

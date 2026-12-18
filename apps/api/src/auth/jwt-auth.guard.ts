@@ -61,8 +61,13 @@ export class JwtAuthGuard implements CanActivate {
     let organizationId: string | null = null;
     let role: MembershipRole | null = null;
     if (claims.org) {
-      const membership = await this.prisma.base.membership.findUnique({
-        where: { organizationId_userId: { organizationId: claims.org, userId: claims.sub } },
+      // Only a membership in a live organization (not soft-deleted / suspended) counts.
+      const membership = await this.prisma.base.membership.findFirst({
+        where: {
+          organizationId: claims.org,
+          userId: claims.sub,
+          organization: { deletedAt: null, status: "ACTIVE" },
+        },
         select: { role: true },
       });
       if (membership) {

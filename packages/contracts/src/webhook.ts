@@ -19,6 +19,32 @@ export type WebhookStatus = z.infer<typeof webhookStatusSchema>;
 export const webhookDeliveryStatusSchema = z.enum(["PENDING", "SUCCEEDED", "FAILED"]);
 export type WebhookDeliveryStatus = z.infer<typeof webhookDeliveryStatusSchema>;
 
+const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * Webhook target URL: `https://` only, except plain `http://` to localhost for
+ * local development. This is only the shape check — the jobs-worker also
+ * resolves the host at delivery time and refuses private/loopback/metadata
+ * addresses (SSRF guard) unless WEBHOOK_ALLOW_PRIVATE_HOSTS=true.
+ */
+export const webhookUrlSchema = z
+  .url({ protocol: /^https?$/ })
+  .max(2048)
+  .refine(
+    (value) => {
+      const url = new URL(value);
+      return url.protocol === "https:" || LOCAL_HOSTNAMES.has(url.hostname);
+    },
+    { message: "Webhook URL must use https:// (http:// is allowed only for localhost)" },
+  )
+  .refine(
+    (value) => {
+      const url = new URL(value);
+      return !url.username && !url.password;
+    },
+    { message: "Webhook URL must not contain credentials" },
+  );
+
 export const webhookEndpointDtoSchema = z.object({
   id: z.uuid(),
   organizationId: z.uuid(),
@@ -37,14 +63,14 @@ export const webhookEndpointCreatedDtoSchema = webhookEndpointDtoSchema.extend({
 export type WebhookEndpointCreatedDto = z.infer<typeof webhookEndpointCreatedDtoSchema>;
 
 export const createWebhookEndpointRequestSchema = z.object({
-  url: z.url(),
+  url: webhookUrlSchema,
   events: z.array(webhookEventTypeSchema).min(1),
 });
 export type CreateWebhookEndpointRequest = z.infer<typeof createWebhookEndpointRequestSchema>;
 
 export const updateWebhookEndpointRequestSchema = z
   .object({
-    url: z.url().optional(),
+    url: webhookUrlSchema.optional(),
     events: z.array(webhookEventTypeSchema).min(1).optional(),
     status: webhookStatusSchema.optional(),
   })

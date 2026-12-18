@@ -1,6 +1,6 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 /**
  * Object-storage abstraction for call recordings (docs/VOICE_PIPELINE.md §8,
@@ -19,23 +19,42 @@ export interface StorageProvider {
   delete(key: string): Promise<void>;
 }
 
+/**
+ * Resolve `key` under `baseDir`, refusing any key that would land outside it
+ * (`..` segments, absolute paths, NUL bytes). Keys are built by trusted code
+ * today, but this keeps a malformed/attacker-influenced key from reading,
+ * writing or deleting arbitrary files. Exported for unit tests.
+ */
+export function resolveStorageKey(baseDir: string, key: string): string {
+  if (!key || key.includes("\0") || isAbsolute(key)) {
+    throw new Error(`Invalid storage key: ${JSON.stringify(key)}`);
+  }
+  const base = resolve(baseDir);
+  const path = resolve(base, key);
+  const rel = relative(base, path);
+  if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    throw new Error(`Storage key escapes the storage directory: ${JSON.stringify(key)}`);
+  }
+  return path;
+}
+
 /** Writes objects under a base directory. getUrl returns a `file://` URL. */
 export class LocalFsStorageProvider implements StorageProvider {
   readonly name = "local-fs";
   constructor(private readonly baseDir: string) {}
 
   async put(key: string, data: Uint8Array): Promise<void> {
-    const path = join(this.baseDir, key);
+    const path = resolveStorageKey(this.baseDir, key);
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, data);
   }
 
   async getUrl(key: string): Promise<string | null> {
-    return `file://${resolve(join(this.baseDir, key))}`;
+    return `file://${resolveStorageKey(this.baseDir, key)}`;
   }
 
   async delete(key: string): Promise<void> {
-    await rm(join(this.baseDir, key), { force: true });
+    await rm(resolveStorageKey(this.baseDir, key), { force: true });
   }
 }
 

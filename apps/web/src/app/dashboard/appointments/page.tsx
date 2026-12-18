@@ -122,7 +122,9 @@ function CreateAppointmentForm({
                 <option value="">Select a customer…</option>
                 {customers.map((customer) => (
                   <option key={customer.id} value={customer.id}>
-                    {customer.name ? `${customer.name} (${customer.phoneE164})` : customer.phoneE164}
+                    {customer.name
+                      ? `${customer.name} (${customer.phoneE164})`
+                      : customer.phoneE164}
                   </option>
                 ))}
               </SelectField>
@@ -254,7 +256,7 @@ function AppointmentRow({
   };
 
   return (
-    <li className="flex flex-col gap-2 rounded-md border border-border px-4 py-3">
+    <li className="flex flex-col gap-2 rounded-xl border border-border bg-white/[0.015] px-4 py-3 transition-colors hover:bg-white/[0.035]">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-col">
           <span className="font-medium">{appointment.title}</span>
@@ -348,7 +350,10 @@ export default function AppointmentsPage() {
   const customerLabels = useMemo(() => {
     const map = new Map<string, string>();
     for (const customer of customers) {
-      map.set(customer.id, customer.name ? `${customer.name} (${customer.phoneE164})` : customer.phoneE164);
+      map.set(
+        customer.id,
+        customer.name ? `${customer.name} (${customer.phoneE164})` : customer.phoneE164,
+      );
     }
     return map;
   }, [customers]);
@@ -411,25 +416,22 @@ export default function AppointmentsPage() {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Appointments</h1>
+        <h1 className="font-display text-[28px] font-semibold leading-tight tracking-tight text-white">
+          Appointments
+        </h1>
         <p className="mt-1 text-sm text-muted-foreground">
           Bookings made for this organization&apos;s customers.
         </p>
       </div>
 
-      {canManage ? (
-        <CreateAppointmentForm customers={customers} onCreated={reload} />
-      ) : null}
+      {canManage ? <CreateAppointmentForm customers={customers} onCreated={reload} /> : null}
 
       <Card>
         <CardHeader>
           <CardTitle>Schedule</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
-          <form
-            className="flex flex-col gap-3 sm:flex-row sm:items-end"
-            onSubmit={onApplyFilters}
-          >
+          <form className="flex flex-col gap-3 sm:flex-row sm:items-end" onSubmit={onApplyFilters}>
             <SelectField
               label="Status"
               name="status"
@@ -476,7 +478,9 @@ export default function AppointmentsPage() {
                 <AppointmentRow
                   key={appointment.id}
                   appointment={appointment}
-                  customerLabel={customerLabels.get(appointment.customerId) ?? appointment.customerId}
+                  customerLabel={
+                    customerLabels.get(appointment.customerId) ?? appointment.customerId
+                  }
                   canManage={canManage}
                   onChanged={reload}
                 />

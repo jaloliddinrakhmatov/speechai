@@ -7,9 +7,12 @@ import { currentOrganizationId } from "./tenant-context";
  *   - injects the active `organizationId` into the `where` filter (reads + bulk
  *     writes), so queries cannot span tenants;
  *   - stamps `organizationId` onto created rows, rejecting a spoofed value;
- *   - refuses by-unique-id operations (findUnique/update/delete/upsert), whose
- *     `where` cannot carry a tenant filter — callers must use the findFirst /
- *     updateMany / deleteMany variants so the tenant scope is always applied;
+ *   - is deny-by-default: only an explicit allowlist of operations runs; the
+ *     by-unique-id ones (findUnique/update/delete/upsert), whose `where` cannot
+ *     carry a tenant filter, and any unknown operation are refused — callers
+ *     must use findFirst / updateMany / deleteMany so the scope always applies;
+ *   - refuses an `organizationId` (or `organization` relation) inside the `data`
+ *     of a bulk update, which would move rows to another tenant;
  *   - appends `deletedAt: null` to reads of soft-deletable models.
  *
  * Global models (User, Organization, Membership, Session, AuditLog) are not in
@@ -51,6 +54,9 @@ const SOFT_DELETE_MODELS = new Set<string>([
   "Integration",
 ]);
 
+// Deny-by-default: on a tenant-scoped model ONLY these operations are allowed.
+// Anything else (findUnique/update/delete/upsert, and any operation a future
+// Prisma version adds) is refused, so a new op can never silently bypass scoping.
 const WHERE_OPS = new Set<string>([
   "findFirst",
   "findFirstOrThrow",
@@ -59,16 +65,12 @@ const WHERE_OPS = new Set<string>([
   "aggregate",
   "groupBy",
   "updateMany",
+  "updateManyAndReturn",
   "deleteMany",
 ]);
 const CREATE_OPS = new Set<string>(["create", "createMany", "createManyAndReturn"]);
-const DISALLOWED_OPS = new Set<string>([
-  "findUnique",
-  "findUniqueOrThrow",
-  "update",
-  "delete",
-  "upsert",
-]);
+/** Bulk updates whose `data` must not move rows to another tenant. */
+const UPDATE_OPS = new Set<string>(["updateMany", "updateManyAndReturn"]);
 
 /** Thrown when a tenant-scoped query runs with no active organization in scope. */
 export class TenantContextMissingError extends Error {
@@ -81,7 +83,9 @@ export class TenantContextMissingError extends Error {
 /** Thrown when an operation carries an `organizationId` other than the active tenant. */
 export class CrossTenantAccessError extends Error {
   constructor(model: string) {
-    super(`Cross-tenant access blocked on ${model}: organizationId does not match the active tenant`);
+    super(
+      `Cross-tenant access blocked on ${model}: organizationId does not match the active tenant`,
+    );
     this.name = "CrossTenantAccessError";
   }
 }
@@ -126,11 +130,19 @@ export function enforceTenantScope(params: {
   if (!organizationId) {
     throw new TenantContextMissingError(model, operation);
   }
-  if (DISALLOWED_OPS.has(operation)) {
+  if (!WHERE_OPS.has(operation) && !CREATE_OPS.has(operation)) {
     throw new UnscopedOperationError(model, operation);
   }
 
   const mutable = (args ?? {}) as { where?: Record<string, unknown>; data?: unknown };
+
+  if (UPDATE_OPS.has(operation) && mutable.data != null && typeof mutable.data === "object") {
+    const data = mutable.data as Record<string, unknown>;
+    // Re-parenting a row (scalar FK or relation write) would move it cross-tenant.
+    if ("organizationId" in data || "organization" in data) {
+      throw new CrossTenantAccessError(model);
+    }
+  }
 
   if (CREATE_OPS.has(operation) && "data" in mutable) {
     mutable.data = stampCreateData(mutable.data, organizationId, model);

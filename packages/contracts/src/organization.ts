@@ -4,12 +4,34 @@ import { z } from "zod";
 export const organizationStatusSchema = z.enum(["ACTIVE", "SUSPENDED"]);
 export type OrganizationStatus = z.infer<typeof organizationStatusSchema>;
 
+/**
+ * Slugs tenants may not claim: platform/route names and the seeded public demo
+ * org (so a stranger can't register "demo" and inherit the demo login).
+ */
+export const RESERVED_SLUGS: readonly string[] = [
+  "demo",
+  "admin",
+  "api",
+  "app",
+  "www",
+  "dashboard",
+  "support",
+  "root",
+  "system",
+  "internal",
+];
+
+export function isReservedSlug(slug: string): boolean {
+  return RESERVED_SLUGS.includes(slug.toLowerCase());
+}
+
 /** URL-safe organization slug: lowercase alphanumeric with internal hyphens. */
 export const slugSchema = z
   .string()
   .min(2)
   .max(63)
-  .regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/, "Slug must be lowercase alphanumeric with hyphens");
+  .regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/, "Slug must be lowercase alphanumeric with hyphens")
+  .refine((slug) => !isReservedSlug(slug), { message: "This slug is reserved" });
 
 /** Public representation of an organization. */
 export const organizationDtoSchema = z.object({

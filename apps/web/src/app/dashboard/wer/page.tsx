@@ -37,7 +37,9 @@ export default function WerPage() {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Word Error Rate</h1>
+        <h1 className="font-display text-[28px] font-semibold leading-tight tracking-tight text-white">
+          Word Error Rate
+        </h1>
         <p className="mt-1 text-sm text-muted-foreground">
           Average speech-to-text accuracy by provider and language. Lower is better.
         </p>

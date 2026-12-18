@@ -85,12 +85,15 @@ function InviteForm({ onInvited }: { onInvited: () => void }) {
       <CardHeader>
         <CardTitle>Invite a member</CardTitle>
         <CardDescription>
-          Invitations are accepted via a one-time link. The token is shown once — share it
-          now.
+          Invitations are accepted via a one-time link. The token is shown once — share it now.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        <form className="flex flex-col gap-4 sm:flex-row sm:items-end" onSubmit={onSubmit} noValidate>
+        <form
+          className="flex flex-col gap-4 sm:flex-row sm:items-end"
+          onSubmit={onSubmit}
+          noValidate
+        >
           <div className="flex-1">
             <FormField
               label="Email"
@@ -191,7 +194,7 @@ function MemberRow({ membership, canManage, isOwner, isSelf, onChanged }: Member
   const roleOptions = ALL_ROLES.filter((role) => role !== "OWNER" || isOwner);
 
   return (
-    <li className="flex flex-col gap-2 rounded-md border border-border px-4 py-3">
+    <li className="flex flex-col gap-2 rounded-xl border border-border bg-white/[0.015] px-4 py-3 transition-colors hover:bg-white/[0.035]">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-col">
           <span className="font-medium">
@@ -286,7 +289,7 @@ function PendingInvites({ refresh }: { refresh: number }) {
             {invites.map((invite) => (
               <li
                 key={invite.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border px-4 py-3"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-white/[0.015] px-4 py-3 transition-colors hover:bg-white/[0.035]"
               >
                 <div className="flex flex-col">
                   <span className="font-medium">{invite.email}</span>
@@ -348,7 +351,9 @@ export default function MembersPage() {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Members</h1>
+        <h1 className="font-display text-[28px] font-semibold leading-tight tracking-tight text-white">
+          Members
+        </h1>
         <p className="mt-1 text-sm text-muted-foreground">
           People with access to this organization.
         </p>

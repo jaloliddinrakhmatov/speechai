@@ -1,6 +1,10 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import type { NotificationProvider } from "@ovozai/integrations";
-import type { NotificationChannel, NotificationDto, NotificationListQuery } from "@ovozai/contracts";
+import type {
+  NotificationChannel,
+  NotificationDto,
+  NotificationListQuery,
+} from "@ovozai/contracts";
 import { toNotificationDto } from "../common/mappers";
 import { PrismaService } from "../prisma/prisma.service";
 import { NOTIFICATION_PROVIDER } from "./notification.provider";
@@ -16,6 +20,8 @@ export interface DispatchNotification {
   recipient?: string;
   subject?: string;
   body: string;
+  /** Structured links (e.g. `{ appointmentId }`) so erasure can find related rows. */
+  metadata?: Record<string, string>;
 }
 
 @Injectable()
@@ -42,7 +48,10 @@ export class NotificationsService {
     const page = hasNextPage ? rows.slice(0, take) : rows;
     return {
       data: page.map(toNotificationDto),
-      pageInfo: { nextCursor: hasNextPage ? (page[page.length - 1]?.id ?? null) : null, hasNextPage },
+      pageInfo: {
+        nextCursor: hasNextPage ? (page[page.length - 1]?.id ?? null) : null,
+        hasNextPage,
+      },
     };
   }
 
@@ -61,6 +70,7 @@ export class NotificationsService {
         recipient: params.recipient,
         subject: params.subject,
         body: params.body,
+        metadata: params.metadata,
         status: "PENDING",
       },
     });
@@ -73,7 +83,10 @@ export class NotificationsService {
       });
       await this.prisma.base.notification.update({
         where: { id: notification.id },
-        data: { status: result.delivered ? "SENT" : "FAILED", sentAt: result.delivered ? new Date() : null },
+        data: {
+          status: result.delivered ? "SENT" : "FAILED",
+          sentAt: result.delivered ? new Date() : null,
+        },
       });
     } catch (error) {
       this.logger.warn(`Notification ${notification.id} delivery failed: ${String(error)}`);

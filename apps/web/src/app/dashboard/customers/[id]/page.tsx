@@ -147,8 +147,8 @@ export default function CustomerDetailPage() {
         <Link href="/dashboard/customers" className="text-sm text-muted-foreground underline">
           ← Back to customers
         </Link>
-        <h1 className="text-2xl font-semibold tracking-tight">
-          {form ? (form.name || form.phoneE164) : "Customer"}
+        <h1 className="font-display text-[28px] font-semibold leading-tight tracking-tight text-white">
+          {form ? form.name || form.phoneE164 : "Customer"}
         </h1>
       </div>
 

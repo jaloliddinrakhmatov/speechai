@@ -23,12 +23,7 @@ import {
   CardTitle,
 } from "@ovozai/ui";
 import { useAuth } from "@/lib/auth-context";
-import {
-  getCall,
-  getCallRecording,
-  getCallTranscript,
-  listCallEvents,
-} from "@/lib/calls-api";
+import { getCall, getCallRecording, getCallTranscript, listCallEvents } from "@/lib/calls-api";
 import { listAppointments } from "@/lib/appointments-api";
 import { describeError } from "@/lib/form";
 import { formatDateTime, formatDuration } from "@/lib/datetime";
@@ -148,11 +143,13 @@ function TranscriptPanel({ callId }: { callId: string }) {
             {transcript.turns.map((turn) => (
               <li
                 key={turn.id}
-                className="flex flex-col gap-1 rounded-md border border-border px-4 py-3"
+                className="flex flex-col gap-1 rounded-xl border border-border bg-white/[0.015] px-4 py-3 transition-colors hover:bg-white/[0.035]"
               >
                 <div className="flex items-center gap-2">
                   <Badge variant="outline">{ROLE_LABEL[turn.role]}</Badge>
-                  <span className="text-xs text-muted-foreground">{formatDuration(turn.startMs / 1000)}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {formatDuration(turn.startMs / 1000)}
+                  </span>
                 </div>
                 <p className="whitespace-pre-wrap text-sm">{turn.text}</p>
               </li>
@@ -203,7 +200,7 @@ function AppointmentsPanel({ callId }: { callId: string }) {
             {appointments.map((appointment) => (
               <li
                 key={appointment.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-4 py-3"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-white/[0.015] px-4 py-3 transition-colors hover:bg-white/[0.035]"
               >
                 <div className="flex flex-col">
                   <span className="text-sm font-medium">{appointment.title}</span>
@@ -264,7 +261,7 @@ function EventsPanel({ callId }: { callId: string }) {
             {events.map((event) => (
               <li
                 key={event.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-4 py-3"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-white/[0.015] px-4 py-3 transition-colors hover:bg-white/[0.035]"
               >
                 <span className="text-sm font-medium">{event.type}</span>
                 <span className="text-xs text-muted-foreground">
@@ -319,7 +316,12 @@ function RecordingPanel({ callId, canAccess }: { callId: string; canAccess: bool
             {error ? <Alert variant="destructive">{error}</Alert> : null}
             {recording === null ? (
               <div>
-                <Button variant="outline" size="sm" disabled={loading} onClick={() => void onLoad()}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={loading}
+                  onClick={() => void onLoad()}
+                >
                   {loading ? "Loading…" : "Load recording"}
                 </Button>
               </div>
@@ -333,9 +335,7 @@ function RecordingPanel({ callId, canAccess }: { callId: string; canAccess: bool
                 className="text-sm underline underline-offset-2"
               >
                 Open recording
-                {recording.expiresAt
-                  ? ` (expires ${formatDateTime(recording.expiresAt)})`
-                  : ""}
+                {recording.expiresAt ? ` (expires ${formatDateTime(recording.expiresAt)})` : ""}
               </a>
             )}
           </>
@@ -379,7 +379,7 @@ export default function CallDetailPage() {
           ← Back to calls
         </Link>
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-2xl font-semibold tracking-tight">
+          <h1 className="font-display text-[28px] font-semibold leading-tight tracking-tight text-white">
             {call ? `${call.fromE164 ?? "Unknown"} → ${call.toE164 ?? "Unknown"}` : "Call"}
           </h1>
           {call ? <CallStatusBadge status={call.status} /> : null}

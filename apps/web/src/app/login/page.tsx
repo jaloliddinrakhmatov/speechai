@@ -7,16 +7,18 @@ import { loginRequestSchema } from "@ovozai/contracts";
 import { Alert, Button } from "@ovozai/ui";
 import { useAuth } from "@/lib/auth-context";
 import { describeError, zodFieldErrors, type FieldErrors } from "@/lib/form";
+import { livenessUrl } from "@/lib/api";
+import { safeNextPath } from "@/lib/safe-redirect";
 import { FormField } from "@/components/form-field";
 import { AuthShell } from "@/components/landing/auth-shell";
 
 /** Read a safe, same-app redirect target from the `?next=` query parameter. */
 function readNextParam(): string {
   if (typeof window === "undefined") return "/dashboard";
-  const next = new URLSearchParams(window.location.search).get("next");
-  // Only allow in-app absolute paths to avoid open-redirects.
-  if (next && next.startsWith("/") && !next.startsWith("//")) return next;
-  return "/dashboard";
+  return safeNextPath(
+    new URLSearchParams(window.location.search).get("next"),
+    window.location.origin,
+  );
 }
 
 export default function LoginPage() {
@@ -28,6 +30,23 @@ export default function LoginPage() {
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [slow, setSlow] = useState(false);
+
+  // Wake the API while the user is typing: a sleeping free-tier backend takes
+  // tens of seconds to start, and this hides most of it behind form entry.
+  useEffect(() => {
+    void fetch(livenessUrl(), { cache: "no-store" }).catch(() => undefined);
+  }, []);
+
+  // Surface a hint when sign-in is taking unusually long.
+  useEffect(() => {
+    if (!submitting) {
+      setSlow(false);
+      return;
+    }
+    const timer = setTimeout(() => setSlow(true), 4000);
+    return () => clearTimeout(timer);
+  }, [submitting]);
 
   // Already signed in: skip the form.
   useEffect(() => {
@@ -100,6 +119,11 @@ export default function LoginPage() {
         <Button type="submit" disabled={submitting} className="mt-1 w-full rounded-full">
           {submitting ? "Signing in…" : "Sign in"}
         </Button>
+        {slow ? (
+          <p role="status" className="text-center text-xs text-white/50">
+            Waking up the server — the first sign-in after a quiet period can take up to a minute.
+          </p>
+        ) : null}
       </form>
     </AuthShell>
   );

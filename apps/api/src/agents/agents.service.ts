@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Prisma } from "@ovozai/database";
@@ -44,7 +44,10 @@ export class AgentsService {
 
     const ttl = this.config.get<number>("VOICE_TEST_SESSION_TTL_SECONDS") ?? 120;
     const exp = Math.floor(Date.now() / 1000) + ttl;
-    const payload = Buffer.from(JSON.stringify({ agentId, organizationId, exp })).toString("base64url");
+    // `jti` makes the ticket single-use: the voice-worker rejects a replay.
+    const payload = Buffer.from(
+      JSON.stringify({ agentId, organizationId, exp, jti: randomUUID() }),
+    ).toString("base64url");
     const secret = this.config.get<string>("INTERNAL_HMAC_SECRET") ?? "";
     const signature = createHmac("sha256", secret).update(payload).digest("hex");
 

@@ -62,13 +62,13 @@ function RlsStatusCard({ status, loading }: { status: RlsStatus | null; loading:
               )}
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
-              <div className="flex flex-col gap-1 rounded-md border border-border px-4 py-3">
+              <div className="flex flex-col gap-1 rounded-xl border border-border bg-white/[0.015] px-4 py-3 transition-colors hover:bg-white/[0.035]">
                 <span className="text-xs text-muted-foreground">Your org&rsquo;s customers</span>
                 <span className="text-xl font-semibold tabular-nums">
                   {integerFormatter.format(status.selfOrgVisibleCustomers)}
                 </span>
               </div>
-              <div className="flex flex-col gap-1 rounded-md border border-border px-4 py-3">
+              <div className="flex flex-col gap-1 rounded-xl border border-border bg-white/[0.015] px-4 py-3 transition-colors hover:bg-white/[0.035]">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs text-muted-foreground">
                     Other orgs&rsquo; customers visible
@@ -273,8 +273,8 @@ function ErasureCard({ canErase }: { canErase: boolean }) {
       <CardHeader>
         <CardTitle>Right to erasure</CardTitle>
         <CardDescription>
-          Permanently anonymize a customer and purge their recordings and transcripts in response
-          to a data-subject request. This cannot be undone and requires the OWNER role.
+          Permanently anonymize a customer and purge their recordings and transcripts in response to
+          a data-subject request. This cannot be undone and requires the OWNER role.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
@@ -341,7 +341,13 @@ function ErasureCard({ canErase }: { canErase: boolean }) {
   );
 }
 
-function RetentionSweepCard({ policy, canRun }: { policy: RetentionPolicy | null; canRun: boolean }) {
+function RetentionSweepCard({
+  policy,
+  canRun,
+}: {
+  policy: RetentionPolicy | null;
+  canRun: boolean;
+}) {
   const [submitting, setSubmitting] = useState(false);
   const [queued, setQueued] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -433,7 +439,9 @@ export default function CompliancePage() {
   if (!isAdmin) {
     return (
       <div className="flex flex-col gap-4">
-        <h1 className="text-2xl font-semibold tracking-tight">Compliance</h1>
+        <h1 className="font-display text-[28px] font-semibold leading-tight tracking-tight text-white">
+          Compliance
+        </h1>
         <Alert>You need the ADMIN role or higher to view compliance settings.</Alert>
       </div>
     );
@@ -442,10 +450,12 @@ export default function CompliancePage() {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Compliance</h1>
+        <h1 className="font-display text-[28px] font-semibold leading-tight tracking-tight text-white">
+          Compliance
+        </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Data-protection controls for this organization: tenant isolation, retention, and the
-          right to erasure under Law No. ZRU-547.
+          Data-protection controls for this organization: tenant isolation, retention, and the right
+          to erasure under Law No. ZRU-547.
         </p>
       </div>
 

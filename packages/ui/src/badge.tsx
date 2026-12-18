@@ -8,11 +8,16 @@ export interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
 }
 
 const variantClasses: Record<BadgeVariant, string> = {
-  default: "border-transparent bg-primary text-primary-foreground",
+  default:
+    "border-transparent bg-primary text-primary-foreground [.lp-dark_&]:bg-indigo-500/15 [.lp-dark_&]:text-indigo-200",
   secondary: "border-transparent bg-accent text-accent-foreground",
-  outline: "border-border text-foreground",
-  success: "border-transparent bg-emerald-500/15 text-emerald-700 dark:text-emerald-400",
-  destructive: "border-transparent bg-red-500/15 text-red-700 dark:text-red-400",
+  outline: "border-border text-foreground [.lp-dark_&]:text-white/60",
+  // `.lp-dark` (dashboard + marketing) is dark regardless of the OS scheme, so
+  // key the light tints off it rather than only `prefers-color-scheme`.
+  success:
+    "border-transparent bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 [.lp-dark_&]:text-emerald-300",
+  destructive:
+    "border-transparent bg-red-500/15 text-red-700 dark:text-red-400 [.lp-dark_&]:text-red-300",
 };
 
 /** Compact status/role pill. */
@@ -24,7 +29,7 @@ export const Badge = React.forwardRef<HTMLSpanElement, BadgeProps>(function Badg
     <span
       ref={ref}
       className={cn(
-        "inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium",
+        "inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-medium tracking-wide",
         variantClasses[variant],
         className,
       )}

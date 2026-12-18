@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
-import type {
-  AudioChunk,
-  LlmMessage,
-  LlmProvider,
-  LlmTool,
-  SttProvider,
-  StorageProvider,
-  TtsProvider,
+import {
+  ToolCallAccumulator,
+  type AudioChunk,
+  type LlmMessage,
+  type LlmProvider,
+  type LlmTool,
+  type LlmToolCall,
+  type SttProvider,
+  type StorageProvider,
+  type TtsProvider,
 } from "@ovozai/integrations";
 import type { Language, TranscriptRole, VoiceAgentConfig } from "@ovozai/contracts";
 import type { AudioTransport, PlaybackResult } from "./transport";
@@ -38,7 +40,11 @@ const TOOL_SCHEMAS: LlmTool[] = [
     description: "Answer a caller question from the organization's knowledge base.",
     parameters: {
       type: "object",
-      properties: { query: { type: "string" }, topK: { type: "number" }, language: { type: "string" } },
+      properties: {
+        query: { type: "string" },
+        topK: { type: "number" },
+        language: { type: "string" },
+      },
       required: ["query"],
     },
   },
@@ -49,7 +55,10 @@ const TOOL_SCHEMAS: LlmTool[] = [
     parameters: {
       type: "object",
       properties: {
-        startsAt: { type: "string", description: "Desired start, ISO 8601 (e.g. 2026-10-23T14:00:00Z)." },
+        startsAt: {
+          type: "string",
+          description: "Desired start, ISO 8601 (e.g. 2026-10-23T14:00:00Z).",
+        },
         durationMinutes: { type: "number" },
       },
       required: ["startsAt"],
@@ -102,11 +111,11 @@ const TOOL_SCHEMAS: LlmTool[] = [
   },
   {
     name: "transfer_call",
-    description: "Transfer the caller to a human (warm or cold handoff).",
+    description:
+      "Transfer the caller to a human colleague (warm or cold handoff). The destination is the business's configured number.",
     parameters: {
       type: "object",
       properties: {
-        target: { type: "string" },
         mode: { type: "string", enum: ["warm", "cold"] },
         reason: { type: "string" },
       },
@@ -207,15 +216,72 @@ function codeToLang(code: string | undefined): Language | undefined {
 }
 
 const UZ_WORDS = new Set([
-  "men", "sen", "siz", "biz", "soat", "kun", "bugun", "ertaga", "ha", "yoq", "bor", "yoziling",
-  "qancha", "qanday", "nechi", "necha", "rahmat", "salom", "assalomu", "alaykum", "iltimos",
-  "kerak", "band", "yozmoqchiman", "shifokor", "narx", "manzil", "ish", "vaqti", "qabul",
-  "uchrashuv", "mumkinmi", "bormi", "yozing", "kechirasiz",
+  "men",
+  "sen",
+  "siz",
+  "biz",
+  "soat",
+  "kun",
+  "bugun",
+  "ertaga",
+  "ha",
+  "yoq",
+  "bor",
+  "yoziling",
+  "qancha",
+  "qanday",
+  "nechi",
+  "necha",
+  "rahmat",
+  "salom",
+  "assalomu",
+  "alaykum",
+  "iltimos",
+  "kerak",
+  "band",
+  "yozmoqchiman",
+  "shifokor",
+  "narx",
+  "manzil",
+  "ish",
+  "vaqti",
+  "qabul",
+  "uchrashuv",
+  "mumkinmi",
+  "bormi",
+  "yozing",
+  "kechirasiz",
 ]);
 const EN_WORDS = new Set([
-  "the", "you", "what", "is", "are", "hello", "hi", "thanks", "thank", "yes", "no", "time",
-  "hours", "open", "book", "appointment", "want", "need", "please", "doctor", "price", "address",
-  "can", "how", "much", "today", "tomorrow", "schedule", "available",
+  "the",
+  "you",
+  "what",
+  "is",
+  "are",
+  "hello",
+  "hi",
+  "thanks",
+  "thank",
+  "yes",
+  "no",
+  "time",
+  "hours",
+  "open",
+  "book",
+  "appointment",
+  "want",
+  "need",
+  "please",
+  "doctor",
+  "price",
+  "address",
+  "can",
+  "how",
+  "much",
+  "today",
+  "tomorrow",
+  "schedule",
+  "available",
 ]);
 
 /**
@@ -261,6 +327,15 @@ function unavailableText(
   return `${lead} I can offer ${list}. Which works?`;
 }
 
+/** Drop reasoning blocks some models (e.g. Qwen) emit before the answer, so the
+ *  agent never speaks its chain-of-thought — including an unclosed block. */
+function stripThink(text: string): string {
+  return text
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/<think>[\s\S]*$/i, "")
+    .trim();
+}
+
 function safeJson(raw: string): Record<string, unknown> {
   try {
     const parsed = JSON.parse(raw) as unknown;
@@ -268,6 +343,26 @@ function safeJson(raw: string): Record<string, unknown> {
   } catch {
     return {};
   }
+}
+
+/** A usable ISO-ish timestamp argument from the model, or undefined. */
+function timeArg(value: unknown): string | undefined {
+  if (typeof value !== "string" || !value.trim()) return undefined;
+  return Number.isNaN(Date.parse(value)) ? undefined : value;
+}
+
+/** Tool result fed back to the model when it called a booking tool without a
+ *  concrete time — never guess a slot on the caller's behalf. */
+const ASK_FOR_TIME =
+  "No valid date and time was given. Do not book or check anything yet — ask the caller which exact date and time they would like.";
+
+/** Upper bound on parallel tool calls executed from one model response. */
+const MAX_TOOL_CALLS_PER_ROUND = 4;
+
+interface ToolOutcome {
+  text: string;
+  end?: boolean;
+  endStatus?: "COMPLETED" | "TRANSFERRED";
 }
 
 interface ThinkResult {
@@ -313,7 +408,26 @@ export class CallSession {
     return this.state;
   }
 
+  /**
+   * Run the call to completion. Never rejects: a provider/STT/LLM failure ends
+   * the call as FAILED, and usage + the recording are still reported
+   * (best-effort) by `end()`.
+   */
   async run(): Promise<void> {
+    try {
+      await this.converse();
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      this.warn(`call failed: ${reason}`);
+      this.endStatus = "FAILED";
+      this.endedReason = "error";
+      await this.event("call.failed", { reason });
+    } finally {
+      await this.end();
+    }
+  }
+
+  private async converse(): Promise<void> {
     const { internal, callId, agent } = this.deps;
     await internal
       .updateCall(callId, { status: "IN_PROGRESS", answeredAt: new Date().toISOString() })
@@ -378,8 +492,6 @@ export class CallSession {
       }
       this.state = "listening";
     }
-
-    await this.end();
   }
 
   private async transcribe(
@@ -403,9 +515,7 @@ export class CallSession {
     const model = this.deps.llmModel ?? "gpt-4o-mini";
     for (let round = 0; round < 4; round += 1) {
       let text = "";
-      let toolName: string | undefined;
-      let toolId = "";
-      let toolArgs = "";
+      const accumulator = new ToolCallAccumulator();
       for await (const chunk of this.deps.providers.llm.complete({
         model,
         messages: this.messages,
@@ -419,64 +529,53 @@ export class CallSession {
           text += chunk.textDelta;
           this.llmTokenEstimate += 1;
         }
-        if (chunk.toolCall) {
-          toolName ??= chunk.toolCall.name;
-          if (!toolId) toolId = chunk.toolCall.id;
-          toolArgs += chunk.toolCall.argumentsDelta;
-        }
+        if (chunk.toolCall) accumulator.add(chunk.toolCall);
       }
 
-      if (toolName) {
-        await this.event("tool.invoked", { name: toolName });
-        let outcome: { text: string; end?: boolean; endStatus?: "COMPLETED" | "TRANSFERRED" };
-        try {
-          outcome = await this.executeTool(toolName, safeJson(toolArgs));
-        } catch (error) {
-          // A tool failure (bad args, upstream error) must never end the call —
-          // feed the model the failure so it recovers in words and keeps talking.
-          this.warn(`tool ${toolName} failed: ${error instanceof Error ? error.message : String(error)}`);
-          await this.event("tool.failed", {
-            name: toolName,
-            reason: error instanceof Error ? error.message : String(error),
-          });
-          this.messages.push({ role: "assistant", content: "" });
-          this.messages.push({
-            role: "tool",
-            content:
-              "That action could not be completed. Apologize briefly and ask the caller to restate the details, such as the exact date and time.",
-            toolCallId: toolId,
-          });
-          continue;
+      const toolCalls = accumulator.list().slice(0, MAX_TOOL_CALLS_PER_ROUND);
+      if (toolCalls.length > 0) {
+        // Echo the tool calls on the assistant message so OpenAI-compatible APIs
+        // accept the `role:"tool"` results that follow (one per call id).
+        this.messages.push({ role: "assistant", content: stripThink(text), toolCalls });
+        for (const call of toolCalls) {
+          const outcome = await this.runTool(call);
+          if (outcome.end) {
+            return {
+              kind: "end",
+              text: outcome.text,
+              reason: outcome.endStatus === "TRANSFERRED" ? "transferred" : "agent_ended",
+              endStatus: outcome.endStatus,
+            };
+          }
+          this.messages.push({ role: "tool", content: outcome.text, toolCallId: call.id });
         }
-        if (outcome.end) {
-          return {
-            kind: "end",
-            text: outcome.text,
-            reason: outcome.endStatus === "TRANSFERRED" ? "transferred" : "agent_ended",
-            endStatus: outcome.endStatus,
-          };
-        }
-        this.messages.push({ role: "assistant", content: "" });
-        this.messages.push({ role: "tool", content: outcome.text, toolCallId: toolId });
         continue;
       }
 
-      // Strip reasoning blocks some models (e.g. Qwen) emit before the answer,
-      // so the agent never speaks its chain-of-thought — including a truncated
-      // block with no closing tag.
-      const spoken = text
-        .replace(/<think>[\s\S]*?<\/think>/gi, "")
-        .replace(/<think>[\s\S]*$/i, "")
-        .trim();
+      const spoken = stripThink(text);
       return { kind: "speak", text: spoken || "I'm sorry, could you repeat that?" };
     }
     return { kind: "speak", text: "Let me connect you to a colleague." };
   }
 
-  private async executeTool(
-    name: string,
-    args: Record<string, unknown>,
-  ): Promise<{ text: string; end?: boolean; endStatus?: "COMPLETED" | "TRANSFERRED" }> {
+  /** Execute one tool call; a failure becomes a tool result, never a crash. */
+  private async runTool(call: LlmToolCall): Promise<ToolOutcome> {
+    await this.event("tool.invoked", { name: call.name });
+    try {
+      return await this.executeTool(call.name, safeJson(call.arguments));
+    } catch (error) {
+      // A tool failure (bad args, upstream error) must never end the call —
+      // feed the model the failure so it recovers in words and keeps talking.
+      const reason = error instanceof Error ? error.message : String(error);
+      this.warn(`tool ${call.name} failed: ${reason}`);
+      await this.event("tool.failed", { name: call.name, reason });
+      return {
+        text: "That action could not be completed. Apologize briefly and ask the caller to restate the details, such as the exact date and time.",
+      };
+    }
+  }
+
+  private async executeTool(name: string, args: Record<string, unknown>): Promise<ToolOutcome> {
     const { internal, callId } = this.deps;
     switch (name) {
       case "knowledge_retrieval": {
@@ -495,12 +594,12 @@ export class CallSession {
         return { text: relevant.map((r) => r.content).join("\n\n") };
       }
       case "check_availability": {
+        const startsAt = timeArg(args.startsAt);
+        if (!startsAt) return { text: ASK_FOR_TIME };
         const response = await internal.checkAvailability(callId, {
-          startsAt:
-            typeof args.startsAt === "string"
-              ? args.startsAt
-              : new Date(Date.now() + 86_400_000).toISOString(),
-          durationMinutes: typeof args.durationMinutes === "number" ? args.durationMinutes : undefined,
+          startsAt,
+          durationMinutes:
+            typeof args.durationMinutes === "number" ? args.durationMinutes : undefined,
         });
         if (response.available) {
           return { text: `${response.requestedStartsAtText} is available. Shall I book it?` };
@@ -508,14 +607,14 @@ export class CallSession {
         return { text: unavailableText(response.reason, response.suggestionsText) };
       }
       case "book_appointment": {
+        const startsAt = timeArg(args.startsAt);
+        if (!startsAt) return { text: ASK_FOR_TIME };
         const response = await internal.bookAppointment(callId, {
           title: typeof args.title === "string" ? args.title : "Appointment",
-          startsAt:
-            typeof args.startsAt === "string"
-              ? args.startsAt
-              : new Date(Date.now() + 86_400_000).toISOString(),
+          startsAt,
           endsAt: typeof args.endsAt === "string" ? args.endsAt : undefined,
-          durationMinutes: typeof args.durationMinutes === "number" ? args.durationMinutes : undefined,
+          durationMinutes:
+            typeof args.durationMinutes === "number" ? args.durationMinutes : undefined,
           customerName: typeof args.customerName === "string" ? args.customerName : undefined,
           phone: typeof args.phone === "string" ? args.phone : undefined,
           notes: typeof args.notes === "string" ? args.notes : undefined,
@@ -526,20 +625,24 @@ export class CallSession {
         return { text: unavailableText(response.reason, response.suggestionsText) };
       }
       case "reschedule_appointment": {
+        const newStartsAt = timeArg(args.newStartsAt);
+        if (!newStartsAt) return { text: ASK_FOR_TIME };
         const response = await internal.rescheduleAppointment(callId, {
-          newStartsAt:
-            typeof args.newStartsAt === "string"
-              ? args.newStartsAt
-              : new Date(Date.now() + 86_400_000).toISOString(),
+          newStartsAt,
           newEndsAt: typeof args.newEndsAt === "string" ? args.newEndsAt : undefined,
-          durationMinutes: typeof args.durationMinutes === "number" ? args.durationMinutes : undefined,
+          durationMinutes:
+            typeof args.durationMinutes === "number" ? args.durationMinutes : undefined,
           appointmentId: typeof args.appointmentId === "string" ? args.appointmentId : undefined,
         });
         if (response.rescheduled) {
-          return { text: `Done — moved to ${response.startsAtText ?? response.startsAt}. Anything else?` };
+          return {
+            text: `Done — moved to ${response.startsAtText ?? response.startsAt}. Anything else?`,
+          };
         }
         if (response.reason === "not_found") {
-          return { text: "I couldn't find an upcoming appointment to move. Would you like to book one?" };
+          return {
+            text: "I couldn't find an upcoming appointment to move. Would you like to book one?",
+          };
         }
         return { text: unavailableText(response.reason, response.suggestionsText) };
       }
@@ -549,14 +652,24 @@ export class CallSession {
           reason: typeof args.reason === "string" ? args.reason : undefined,
         });
         if (response.canceled) {
-          return { text: `Your appointment on ${response.startsAtText ?? response.startsAt} is canceled. Anything else?` };
+          return {
+            text: `Your appointment on ${response.startsAtText ?? response.startsAt} is canceled. Anything else?`,
+          };
         }
-        return { text: "I couldn't find an upcoming appointment to cancel. Is there anything else?" };
+        return {
+          text: "I couldn't find an upcoming appointment to cancel. Is there anything else?",
+        };
       }
       case "transfer_call": {
-        const target =
-          this.deps.agent.transferNumber ??
-          (typeof args.target === "string" && args.target.length >= 3 ? args.target : "+000000000000");
+        // Only ever transfer to the number the business configured — never to a
+        // number the model (or a caller talking to it) supplied.
+        const target = this.deps.agent.transferNumber?.trim();
+        if (!target) {
+          await this.event("transfer.unavailable", {});
+          return {
+            text: "Transfer is unavailable: no colleague can be reached on this line. Apologize briefly, offer to take a message, and keep helping the caller yourself.",
+          };
+        }
         const mode = args.mode === "warm" ? "warm" : "cold";
         await this.deps.internal.transferCall(this.deps.callId, {
           target,
@@ -589,8 +702,12 @@ export class CallSession {
     } catch (error) {
       // A TTS failure (e.g. provider out of credits) must not end the call —
       // fall back to client-side speech and keep the conversation going.
-      this.warn(`TTS failed, falling back to client speech: ${error instanceof Error ? error.message : String(error)}`);
-      await this.event("tts.failed", { reason: error instanceof Error ? error.message : String(error) });
+      this.warn(
+        `TTS failed, falling back to client speech: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      await this.event("tts.failed", {
+        reason: error instanceof Error ? error.message : String(error),
+      });
       this.deps.transport.speakTextFallback?.(text);
       return { bargedIn: false };
     }
@@ -622,6 +739,7 @@ export class CallSession {
   }
 
   private async end(): Promise<void> {
+    if (this.state === "ended") return;
     this.state = "ended";
     const durationSec = Math.max(1, Math.round((Date.now() - this.startedAt) / 1000));
 
@@ -666,10 +784,12 @@ export class CallSession {
         .reportUsage(this.deps.callId, { metric: "LLM_TOKENS", quantity: this.llmTokenEstimate })
         .catch((e) => this.warn(e));
     }
-    await this.deps.transport.close();
+    await this.deps.transport.close().catch((e: unknown) => this.warn(e));
   }
 
   private warn(error: unknown): void {
-    this.deps.logger?.(`[call ${this.deps.callId}] ${error instanceof Error ? error.message : String(error)}`);
+    this.deps.logger?.(
+      `[call ${this.deps.callId}] ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
 }

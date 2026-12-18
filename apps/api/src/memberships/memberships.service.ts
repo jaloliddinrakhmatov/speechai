@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import type { Prisma } from "@ovozai/database";
 import type {
   AuthSession,
   CreateInvitationRequest,
@@ -254,13 +255,16 @@ export class MembershipsService {
     if (touchesOwner && principal.role !== "OWNER") {
       throw Problems.forbidden("Only an OWNER can grant or change the OWNER role.");
     }
-    if (membership.role === "OWNER" && dto.role !== "OWNER" && (await this.ownerCount(organizationId)) <= 1) {
-      throw Problems.conflict("Cannot remove the last OWNER of the organization.");
-    }
-
-    const updated = await this.prisma.base.membership.update({
-      where: { id: membership.id },
-      data: { role: dto.role },
+    // Last-owner check + change in one transaction with the org's OWNER rows
+    // locked, so two concurrent demotions cannot both pass the count.
+    const updated = await this.prisma.base.$transaction(async (tx) => {
+      if (membership.role === "OWNER" && dto.role !== "OWNER") {
+        await this.assertNotLastOwner(tx, organizationId, membership.id);
+      }
+      return tx.membership.update({
+        where: { id: membership.id },
+        data: { role: dto.role },
+      });
     });
     await this.audit.record({
       organizationId,
@@ -292,12 +296,14 @@ export class MembershipsService {
       if (principal.role !== "OWNER") {
         throw Problems.forbidden("Only an OWNER can remove an OWNER.");
       }
-      if ((await this.ownerCount(organizationId)) <= 1) {
-        throw Problems.conflict("Cannot remove the last OWNER of the organization.");
-      }
     }
 
-    await this.prisma.base.membership.delete({ where: { id: membership.id } });
+    await this.prisma.base.$transaction(async (tx) => {
+      if (membership.role === "OWNER") {
+        await this.assertNotLastOwner(tx, organizationId, membership.id);
+      }
+      await tx.membership.delete({ where: { id: membership.id } });
+    });
     await this.audit.record({
       organizationId,
       actorType: "USER",
@@ -310,7 +316,26 @@ export class MembershipsService {
     });
   }
 
-  private ownerCount(organizationId: string): Promise<number> {
-    return this.prisma.base.membership.count({ where: { organizationId, role: "OWNER" } });
+  /**
+   * Lock the org's OWNER memberships (`SELECT … FOR UPDATE`) and refuse when the
+   * membership being demoted/removed is the only one. Must run inside the same
+   * transaction as the change. Concurrent callers block on the row locks and then
+   * re-evaluate against the committed state (a just-demoted owner drops out).
+   */
+  private async assertNotLastOwner(
+    tx: Prisma.TransactionClient,
+    organizationId: string,
+    membershipId: string,
+  ): Promise<void> {
+    const owners = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM memberships
+      WHERE organization_id = ${organizationId} AND role = 'OWNER'
+      FOR UPDATE`;
+    if (!owners.some((o) => o.id === membershipId)) {
+      throw Problems.conflict("The membership changed concurrently; reload and try again.");
+    }
+    if (owners.length <= 1) {
+      throw Problems.conflict("Cannot remove the last OWNER of the organization.");
+    }
   }
 }

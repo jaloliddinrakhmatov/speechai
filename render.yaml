@@ -1,7 +1,13 @@
-# Render Blueprint — OvozAI backend (api + voice-worker).
+# Render Blueprint — OvozAI backend (api + voice-worker + Redis).
 # The web app deploys separately to Vercel; PostgreSQL is Neon (external, free).
-# Redis + jobs-worker are intentionally omitted for the free demo (the knowledge
-# base is pre-seeded, so the voice agent, booking and dashboard all work).
+# The jobs-worker is omitted for the free demo (the knowledge base is pre-seeded,
+# so the voice agent, booking and dashboard all work). Redis (Render Key Value,
+# free) backs auth rate limiting + instant session revocation.
+#
+# Latency note: keep the API in the SAME region as the database. Neon runs in
+# Frankfurt (eu-central-1); a service in another region pays a cross-ocean round
+# trip on every query. Render can't move an existing service between regions —
+# recreate ovozai-api / ovozai-voice / ovozai-redis with `region: frankfurt`.
 #
 # Secrets are NEVER committed — set the `sync: false` vars in the Render dashboard:
 #   ovozai-api:   DATABASE_URL, CORS_ORIGINS, APP_WEB_URL, VOICE_WS_PUBLIC_URL
@@ -14,7 +20,10 @@ services:
     runtime: node
     plan: free
     rootDir: .
-    buildCommand: pnpm install --frozen-lockfile && pnpm db:generate && pnpm exec turbo run build --filter=@ovozai/api
+    # Migrations run on every deploy (free instances have no preDeployCommand).
+    # The advisory lock is disabled because Neon's pooled endpoint (PgBouncer,
+    # transaction mode) can't hold session locks; there is a single instance.
+    buildCommand: pnpm install --frozen-lockfile && pnpm db:generate && PRISMA_SCHEMA_DISABLE_ADVISORY_LOCK=1 pnpm db:migrate:deploy && pnpm exec turbo run build --filter=@ovozai/api
     startCommand: node apps/api/dist/main.js
     healthCheckPath: /api/v1/health
     envVars:
@@ -28,6 +37,14 @@ services:
         generateValue: true
       - key: INTERNAL_HMAC_SECRET
         generateValue: true
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: ovozai-redis
+          property: connectionString
+      # One proxy hop (Render's load balancer) → req.ip is the real client.
+      - key: TRUST_PROXY_HOPS
+        value: "1"
       - key: CORS_ORIGINS
         sync: false
       - key: APP_WEB_URL
@@ -91,3 +108,11 @@ services:
         value: "100"
       - key: VOICE_MAX_TURNS_PER_CALL
         value: "16"
+
+  # Free Render Key Value (Redis-compatible), reachable only on the private
+  # network (empty allow-list). Must be in the same region as ovozai-api.
+  - type: keyvalue
+    name: ovozai-redis
+    plan: free
+    maxmemoryPolicy: allkeys-lru
+    ipAllowList: []

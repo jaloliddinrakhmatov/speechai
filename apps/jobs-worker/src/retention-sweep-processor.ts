@@ -65,21 +65,30 @@ export async function processRetentionSweepJob(
       where: { organizationId, recordingObjectKey: { not: null }, ...olderThan(cutoff) },
       select: { id: true, recordingObjectKey: true },
     });
+    // Only forget the key of a recording whose object was actually deleted; a
+    // failed delete keeps its key so the next sweep retries it (otherwise the
+    // object would be orphaned in storage forever).
+    const purged: string[] = [];
     for (const call of calls) {
       if (!call.recordingObjectKey) continue;
       try {
         await storage.delete(call.recordingObjectKey);
-        result.deletedRecordings += 1;
+        purged.push(call.id);
       } catch (error) {
-        console.error("[jobs-worker] retention: failed to delete recording", call.recordingObjectKey, error);
+        console.error(
+          "[jobs-worker] retention: failed to delete recording",
+          call.recordingObjectKey,
+          error,
+        );
       }
     }
-    if (calls.length > 0) {
+    if (purged.length > 0) {
       await prisma.call.updateMany({
-        where: { id: { in: calls.map((c) => c.id) }, organizationId },
+        where: { id: { in: purged }, organizationId },
         data: { recordingObjectKey: null },
       });
     }
+    result.deletedRecordings = purged.length;
   }
 
   // --- Transcripts ---
@@ -104,7 +113,9 @@ export async function processRetentionSweepJob(
           })
         ).count;
         result.deletedTranscripts = (
-          await prisma.transcript.deleteMany({ where: { id: { in: transcriptIds }, organizationId } })
+          await prisma.transcript.deleteMany({
+            where: { id: { in: transcriptIds }, organizationId },
+          })
         ).count;
       }
     }

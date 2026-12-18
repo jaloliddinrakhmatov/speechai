@@ -131,13 +131,7 @@ function ChangePlanForm({
   );
 }
 
-function UsageCard({
-  usage,
-  loading,
-}: {
-  usage: UsageSummaryResponse | null;
-  loading: boolean;
-}) {
+function UsageCard({ usage, loading }: { usage: UsageSummaryResponse | null; loading: boolean }) {
   return (
     <Card>
       <CardHeader>
@@ -227,7 +221,9 @@ export default function BillingPage() {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Billing &amp; usage</h1>
+        <h1 className="font-display text-[28px] font-semibold leading-tight tracking-tight text-white">
+          Billing &amp; usage
+        </h1>
         <p className="mt-1 text-sm text-muted-foreground">
           Review available plans, this organization&rsquo;s subscription, and current usage.
         </p>
@@ -251,7 +247,7 @@ export default function BillingPage() {
                 return (
                   <li
                     key={plan.id}
-                    className="flex flex-col gap-2 rounded-md border border-border px-4 py-3"
+                    className="flex flex-col gap-2 rounded-xl border border-border bg-white/[0.015] px-4 py-3 transition-colors hover:bg-white/[0.035]"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-medium">{plan.name}</span>

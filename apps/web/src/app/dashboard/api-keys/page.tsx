@@ -141,8 +141,8 @@ function CreateApiKeyForm({ onCreated }: { onCreated: () => void }) {
           <Alert variant="success" className="flex flex-col gap-2">
             <span className="font-medium">Key “{created.name}” created.</span>
             <span className="text-xs">
-              This is the only time the full key will be shown. You won’t be able to see it
-              again after leaving this page.
+              This is the only time the full key will be shown. You won’t be able to see it again
+              after leaving this page.
             </span>
             <CopyField label="API key" value={created.key} />
           </Alert>
@@ -196,7 +196,9 @@ export default function ApiKeysPage() {
   if (!canManage) {
     return (
       <div className="flex flex-col gap-4">
-        <h1 className="text-2xl font-semibold tracking-tight">API keys</h1>
+        <h1 className="font-display text-[28px] font-semibold leading-tight tracking-tight text-white">
+          API keys
+        </h1>
         <Alert>You need the ADMIN role or higher to manage API keys.</Alert>
       </div>
     );
@@ -205,7 +207,9 @@ export default function ApiKeysPage() {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">API keys</h1>
+        <h1 className="font-display text-[28px] font-semibold leading-tight tracking-tight text-white">
+          API keys
+        </h1>
         <p className="mt-1 text-sm text-muted-foreground">
           Programmatic access to this organization.
         </p>
@@ -228,13 +232,11 @@ export default function ApiKeysPage() {
               {keys.map((key) => (
                 <li
                   key={key.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border px-4 py-3"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-white/[0.015] px-4 py-3 transition-colors hover:bg-white/[0.035]"
                 >
                   <div className="flex flex-col">
                     <span className="font-medium">{key.name}</span>
-                    <span className="font-mono text-xs text-muted-foreground">
-                      {key.prefix}…
-                    </span>
+                    <span className="font-mono text-xs text-muted-foreground">{key.prefix}…</span>
                     <span className="text-xs text-muted-foreground">
                       Created {formatDate(key.createdAt)} · Expires {formatDate(key.expiresAt)}
                     </span>

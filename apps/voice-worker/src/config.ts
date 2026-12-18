@@ -38,7 +38,7 @@ export interface VoiceWorkerConfig {
   llmModel?: string;
   ttsModel?: string;
   maxConcurrentSessions: number;
-  /** Public-demo cost guards (undefined = off). */
+  /** Public-demo cost guards (undefined/0 = off; turns default to 30). */
   maxSessionsPerDay?: number;
   maxTurnsPerCall?: number;
   /** Port for the browser "Test Agent" WebSocket gateway. */
@@ -52,11 +52,35 @@ export function loadVoiceWorkerEnv(): void {
   loadEnv({ path: "../../.env" });
 }
 
+const DEV_SERVICE_TOKEN = "dev-insecure-service-token-change-me";
+const DEV_HMAC_SECRET = "dev-insecure-hmac-secret-change-me-0123456789";
+
+/** Default caller-turn cap per call (bounds STT/LLM/TTS cost); 0 disables it. */
+export const DEFAULT_MAX_TURNS_PER_CALL = 30;
+
+/**
+ * Throws when NODE_ENV=production and the internal-channel secrets are missing
+ * or still the dev-insecure defaults (mirrors apps/api/src/config/env.ts). The
+ * HMAC secret also signs browser test tickets, so a default would let anyone
+ * mint tickets.
+ */
+export function assertProductionSecrets(serviceToken: string, hmacSecret: string): void {
+  if (process.env.NODE_ENV !== "production") return;
+  if (serviceToken.startsWith("dev-insecure") || hmacSecret.startsWith("dev-insecure")) {
+    throw new Error(
+      "INTERNAL_SERVICE_TOKEN and INTERNAL_HMAC_SECRET must be set to strong values in production",
+    );
+  }
+}
+
 export function loadVoiceWorkerConfig(): VoiceWorkerConfig {
+  const serviceToken = process.env.INTERNAL_SERVICE_TOKEN || DEV_SERVICE_TOKEN;
+  const hmacSecret = process.env.INTERNAL_HMAC_SECRET || DEV_HMAC_SECRET;
+  assertProductionSecrets(serviceToken, hmacSecret);
   return {
     apiBaseUrl: process.env.VOICE_API_URL ?? process.env.APP_API_URL ?? "http://localhost:3001",
-    serviceToken: process.env.INTERNAL_SERVICE_TOKEN ?? "dev-insecure-service-token-change-me",
-    hmacSecret: process.env.INTERNAL_HMAC_SECRET ?? "dev-insecure-hmac-secret-change-me-0123456789",
+    serviceToken,
+    hmacSecret,
     livekitUrl: process.env.LIVEKIT_URL ?? "",
     livekitApiKey: process.env.LIVEKIT_API_KEY,
     livekitApiSecret: process.env.LIVEKIT_API_SECRET,
@@ -71,7 +95,12 @@ export function loadVoiceWorkerConfig(): VoiceWorkerConfig {
           : process.env.VOICE_STT_PROVIDER === "local"
             ? "local"
             : undefined,
-    llmProvider: process.env.VOICE_LLM_PROVIDER === "openai" ? "openai" : process.env.VOICE_LLM_PROVIDER === "local" ? "local" : undefined,
+    llmProvider:
+      process.env.VOICE_LLM_PROVIDER === "openai"
+        ? "openai"
+        : process.env.VOICE_LLM_PROVIDER === "local"
+          ? "local"
+          : undefined,
     ttsProvider:
       process.env.VOICE_TTS_PROVIDER === "neuronai"
         ? "neuronai"
@@ -95,9 +124,10 @@ export function loadVoiceWorkerConfig(): VoiceWorkerConfig {
     maxSessionsPerDay: process.env.VOICE_MAX_SESSIONS_PER_DAY
       ? Number(process.env.VOICE_MAX_SESSIONS_PER_DAY)
       : undefined,
+    // Unset → DEFAULT_MAX_TURNS_PER_CALL; an explicit "0" disables the cap.
     maxTurnsPerCall: process.env.VOICE_MAX_TURNS_PER_CALL
       ? Number(process.env.VOICE_MAX_TURNS_PER_CALL)
-      : undefined,
+      : DEFAULT_MAX_TURNS_PER_CALL,
     wsPort: Number(process.env.PORT ?? process.env.VOICE_WS_PORT ?? 8787),
     logLevel: process.env.LOG_LEVEL ?? "info",
   };

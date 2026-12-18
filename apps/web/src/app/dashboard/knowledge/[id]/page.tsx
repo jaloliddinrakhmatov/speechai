@@ -118,9 +118,7 @@ function AddDocumentForm({
               label="Source type"
               name="sourceType"
               value={sourceType}
-              onChange={(e) =>
-                setSourceType(e.target.value === "FAQ" ? "FAQ" : "TEXT")
-              }
+              onChange={(e) => setSourceType(e.target.value === "FAQ" ? "FAQ" : "TEXT")}
               error={fieldErrors.sourceType}
             >
               {DOC_SOURCE_TYPES.map((option) => (
@@ -194,7 +192,11 @@ function SearchPanel({ knowledgeBaseId }: { knowledgeBaseId: string }) {
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        <form className="flex flex-col gap-4 sm:flex-row sm:items-end" onSubmit={onSubmit} noValidate>
+        <form
+          className="flex flex-col gap-4 sm:flex-row sm:items-end"
+          onSubmit={onSubmit}
+          noValidate
+        >
           <div className="flex-1">
             <FormField
               label="Query"
@@ -232,7 +234,7 @@ function SearchPanel({ knowledgeBaseId }: { knowledgeBaseId: string }) {
               {results.map((result) => (
                 <li
                   key={result.chunkId}
-                  className="flex flex-col gap-1 rounded-md border border-border px-4 py-3"
+                  className="flex flex-col gap-1 rounded-xl border border-border bg-white/[0.015] px-4 py-3 transition-colors hover:bg-white/[0.035]"
                 >
                   <div className="flex items-center justify-between gap-3">
                     <span className="text-sm font-medium">
@@ -294,10 +296,7 @@ export default function KnowledgeBaseDetailPage() {
     void loadDocuments();
   }, [loadDocuments]);
 
-  const hasInFlight = useMemo(
-    () => documents.some((doc) => isInFlight(doc.status)),
-    [documents],
-  );
+  const hasInFlight = useMemo(() => documents.some((doc) => isInFlight(doc.status)), [documents]);
 
   // Poll every 2s while any document is still being ingested.
   useEffect(() => {
@@ -326,7 +325,7 @@ export default function KnowledgeBaseDetailPage() {
         <Link href="/dashboard/knowledge" className="text-sm text-muted-foreground underline">
           ← Back to knowledge bases
         </Link>
-        <h1 className="text-2xl font-semibold tracking-tight">
+        <h1 className="font-display text-[28px] font-semibold leading-tight tracking-tight text-white">
           {name ?? "Knowledge base"}
         </h1>
       </div>
@@ -355,7 +354,7 @@ export default function KnowledgeBaseDetailPage() {
               {documents.map((doc) => (
                 <li
                   key={doc.id}
-                  className="flex flex-col gap-1 rounded-md border border-border px-4 py-3"
+                  className="flex flex-col gap-1 rounded-xl border border-border bg-white/[0.015] px-4 py-3 transition-colors hover:bg-white/[0.035]"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-col">

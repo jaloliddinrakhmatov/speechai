@@ -4,7 +4,16 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import type { VoiceServerMessage } from "@ovozai/contracts";
-import { Alert, Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@ovozai/ui";
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@ovozai/ui";
 import { createTestSession } from "@/lib/voice-test-api";
 import { describeError } from "@/lib/form";
 
@@ -93,12 +102,51 @@ export default function TestAgentPage() {
   const audioQueueRef = useRef<string[]>([]);
   const audioPlayingRef = useRef(false);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const currentAudioUrlRef = useRef<string | null>(null);
 
   useEffect(() => {
     optsRef.current = { speak: speakResponses, language };
   }, [speakResponses, language]);
 
+  /**
+   * Release the microphone: stop speech recognition (and block its auto-restart
+   * in `onend`), the MediaRecorder and every captured track. Called on hangup,
+   * when the socket closes or the server ends the call, and on unmount — so the
+   * browser's mic indicator never stays on after the call.
+   */
+  const stopListening = useCallback(() => {
+    manualStopRef.current = true;
+    const recognition = recognitionRef.current;
+    recognitionRef.current = null;
+    try {
+      recognition?.stop();
+    } catch {
+      /* ignore */
+    }
+    const recorder = mediaRecorderRef.current;
+    mediaRecorderRef.current = null;
+    if (recorder) {
+      recorder.onstop = null; // the call is over: don't send the partial utterance
+      try {
+        if (recorder.state !== "inactive") recorder.stop();
+      } catch {
+        /* ignore */
+      }
+    }
+    mediaStreamRef.current?.getTracks().forEach((track) => {
+      try {
+        track.stop();
+      } catch {
+        /* ignore */
+      }
+    });
+    mediaStreamRef.current = null;
+    speechBufferRef.current = "";
+    setListening(false);
+  }, []);
+
   const closeWs = useCallback(() => {
+    stopListening();
     const ws = wsRef.current;
     wsRef.current = null;
     if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
@@ -113,22 +161,17 @@ export default function TestAgentPage() {
     } catch {
       /* ignore */
     }
+    if (currentAudioUrlRef.current) URL.revokeObjectURL(currentAudioUrlRef.current);
+    currentAudioUrlRef.current = null;
     audioElRef.current = null;
     audioPlayingRef.current = false;
     audioQueueRef.current.forEach((url) => URL.revokeObjectURL(url));
     audioQueueRef.current = [];
-  }, []);
+  }, [stopListening]);
 
   useEffect(
     () => () => {
-      closeWs();
-      try {
-        recognitionRef.current?.stop();
-        mediaRecorderRef.current?.stop();
-        mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
-      } catch {
-        /* ignore */
-      }
+      closeWs(); // also releases the mic via stopListening
       if (typeof window !== "undefined") window.speechSynthesis?.cancel();
     },
     [closeWs],
@@ -143,10 +186,13 @@ export default function TestAgentPage() {
     const url = audioQueueRef.current.shift();
     if (!url) return;
     audioPlayingRef.current = true;
+    currentAudioUrlRef.current = url;
     const el = new Audio(url);
     audioElRef.current = el;
     const done = () => {
+      if (audioElRef.current !== el) return; // superseded by closeWs()
       URL.revokeObjectURL(url);
+      currentAudioUrlRef.current = null;
       audioPlayingRef.current = false;
       audioElRef.current = null;
       playNext();
@@ -182,13 +228,19 @@ export default function TestAgentPage() {
           break;
         case "state":
           if (message.state === "in_call") setStatus("in_call");
-          if (message.state === "ended") setStatus((s) => (s === "error" ? s : "ended"));
+          if (message.state === "ended") {
+            stopListening();
+            setStatus((s) => (s === "error" ? s : "ended"));
+          }
           break;
         case "call":
           setCallId(message.callId);
           break;
         case "caption":
-          setCaptions((prev) => [...prev, { role: message.role, text: message.text, language: message.language }]);
+          setCaptions((prev) => [
+            ...prev,
+            { role: message.role, text: message.text, language: message.language },
+          ]);
           break;
         case "agent_audio":
           enqueueAudio(message.mime, message.dataBase64);
@@ -207,7 +259,7 @@ export default function TestAgentPage() {
           break;
       }
     },
-    [enqueueAudio],
+    [enqueueAudio, stopListening],
   );
 
   const start = useCallback(async () => {
@@ -220,7 +272,9 @@ export default function TestAgentPage() {
       const session = await createTestSession(agentId);
       const ws = new WebSocket(`${session.wsUrl}?ticket=${encodeURIComponent(session.ticket)}`);
       wsRef.current = ws;
+      // Handlers of a superseded socket (after a restart) must not touch state.
       ws.onmessage = (event) => {
+        if (wsRef.current !== ws) return;
         try {
           handleMessage(JSON.parse(String(event.data)) as VoiceServerMessage);
         } catch {
@@ -228,15 +282,20 @@ export default function TestAgentPage() {
         }
       };
       ws.onerror = () => {
+        if (wsRef.current !== ws) return;
         setError("WebSocket connection error. Is the voice-worker gateway running?");
         setStatus("error");
       };
-      ws.onclose = () => setStatus((s) => (s === "error" ? s : "ended"));
+      ws.onclose = () => {
+        if (wsRef.current !== ws) return;
+        stopListening();
+        setStatus((s) => (s === "error" ? s : "ended"));
+      };
     } catch (err) {
       setError(describeError(err).message);
       setStatus("error");
     }
-  }, [agentId, closeWs, handleMessage]);
+  }, [agentId, closeWs, handleMessage, stopListening]);
 
   const sendTurn = (event: FormEvent) => {
     event.preventDefault();
@@ -250,7 +309,11 @@ export default function TestAgentPage() {
   const sendControl = (type: "barge_in" | "hangup") => {
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type }));
-    if (type === "hangup") closeWs();
+    if (type === "hangup") {
+      closeWs();
+      // The socket's own onclose is ignored once it is detached, so end here.
+      setStatus((s) => (s === "error" ? s : "ended"));
+    }
   };
 
   const sendCallerText = (raw: string) => {
@@ -378,7 +441,9 @@ export default function TestAgentPage() {
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Test agent</h1>
+          <h1 className="font-display text-[28px] font-semibold leading-tight tracking-tight text-white">
+            Test agent
+          </h1>
           <p className="text-sm text-muted-foreground">
             A real voice session with a live LLM. Speak (🎤 — free browser speech recognition) or
             type; the agent answers and talks back aloud. Server-side STT/TTS providers plug in for
@@ -402,10 +467,14 @@ export default function TestAgentPage() {
         <CardHeader>
           <CardTitle>Session</CardTitle>
           <CardDescription>
-            Start a session, then speak with the agent. {callId ? (
+            Start a session, then speak with the agent.{" "}
+            {callId ? (
               <>
-                Call <Link href={`/dashboard/calls/${callId}`} className="underline">{callId.slice(0, 8)}…</Link> is
-                being recorded in your call history.
+                Call{" "}
+                <Link href={`/dashboard/calls/${callId}`} className="underline">
+                  {callId.slice(0, 8)}…
+                </Link>{" "}
+                is being recorded in your call history.
               </>
             ) : (
               "A call record appears in Calls once connected."
@@ -457,7 +526,7 @@ export default function TestAgentPage() {
 
           <div
             ref={transcriptRef}
-            className="h-72 overflow-y-auto rounded-md border border-border p-3 text-sm"
+            className="h-72 overflow-y-auto rounded-xl border border-border p-3 text-sm"
             aria-live="polite"
           >
             {captions.length === 0 ? (

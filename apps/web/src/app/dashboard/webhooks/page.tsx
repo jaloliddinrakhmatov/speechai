@@ -86,8 +86,8 @@ function CreateWebhookForm({ onCreated }: { onCreated: () => void }) {
       <CardHeader>
         <CardTitle>Add a webhook endpoint</CardTitle>
         <CardDescription>
-          We POST signed event payloads to this URL. The signing secret is shown once,
-          immediately after creation.
+          We POST signed event payloads to this URL. The signing secret is shown once, immediately
+          after creation.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
@@ -136,8 +136,8 @@ function CreateWebhookForm({ onCreated }: { onCreated: () => void }) {
           <Alert variant="success" className="flex flex-col gap-2">
             <span className="font-medium">Endpoint created.</span>
             <span className="text-xs">
-              This is the only time the signing secret will be shown. You won&rsquo;t be able to
-              see it again after leaving this page.
+              This is the only time the signing secret will be shown. You won&rsquo;t be able to see
+              it again after leaving this page.
             </span>
             <CopyField label="Signing secret" value={created.secret} />
           </Alert>
@@ -184,7 +184,7 @@ function WebhookEndpointRow({
   };
 
   return (
-    <li className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border px-4 py-3">
+    <li className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-white/[0.015] px-4 py-3 transition-colors hover:bg-white/[0.035]">
       <div className="flex min-w-0 flex-col">
         <span className="truncate font-mono text-sm font-medium">{endpoint.url}</span>
         <span className="text-xs text-muted-foreground">
@@ -206,7 +206,7 @@ function WebhookEndpointRow({
 
 function DeliveryRow({ delivery }: { delivery: WebhookDeliveryDto }) {
   return (
-    <li className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border px-4 py-3">
+    <li className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-white/[0.015] px-4 py-3 transition-colors hover:bg-white/[0.035]">
       <div className="flex flex-col">
         <span className="font-mono text-sm font-medium">{delivery.event}</span>
         <span className="text-xs text-muted-foreground">
@@ -340,7 +340,9 @@ export default function WebhooksPage() {
   if (!canManage) {
     return (
       <div className="flex flex-col gap-4">
-        <h1 className="text-2xl font-semibold tracking-tight">Webhooks</h1>
+        <h1 className="font-display text-[28px] font-semibold leading-tight tracking-tight text-white">
+          Webhooks
+        </h1>
         <Alert>You need the ADMIN role or higher to manage webhooks.</Alert>
       </div>
     );
@@ -349,7 +351,9 @@ export default function WebhooksPage() {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Webhooks</h1>
+        <h1 className="font-display text-[28px] font-semibold leading-tight tracking-tight text-white">
+          Webhooks
+        </h1>
         <p className="mt-1 text-sm text-muted-foreground">
           Receive signed event notifications for this organization.
         </p>

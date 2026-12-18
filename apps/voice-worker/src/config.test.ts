@@ -10,6 +10,9 @@ const MANAGED = [
   "APP_API_URL",
   "VOICE_PROVIDER",
   "VOICE_PROVIDER_API_KEY",
+  "VOICE_MAX_TURNS_PER_CALL",
+  "INTERNAL_SERVICE_TOKEN",
+  "INTERNAL_HMAC_SECRET",
 ];
 
 describe("loadVoiceWorkerConfig", () => {
@@ -49,5 +52,19 @@ describe("loadVoiceWorkerConfig", () => {
     expect(config.logLevel).toBe("debug");
     expect(config.apiBaseUrl).toBe("http://api.internal:3001");
     expect(config.voiceProvider).toBe("openai");
+  });
+
+  it("caps caller turns at 30 by default; an explicit 0 disables the cap", () => {
+    expect(loadVoiceWorkerConfig().maxTurnsPerCall).toBe(30);
+    process.env.VOICE_MAX_TURNS_PER_CALL = "0";
+    expect(loadVoiceWorkerConfig().maxTurnsPerCall).toBe(0);
+  });
+
+  it("refuses dev-insecure secrets in production", () => {
+    process.env.NODE_ENV = "production";
+    expect(() => loadVoiceWorkerConfig()).toThrow(/production/);
+    process.env.INTERNAL_SERVICE_TOKEN = "a-strong-service-token-value-0123456789";
+    process.env.INTERNAL_HMAC_SECRET = "a-strong-hmac-secret-value-0123456789abcdef";
+    expect(() => loadVoiceWorkerConfig()).not.toThrow();
   });
 });

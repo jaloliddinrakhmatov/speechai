@@ -1,6 +1,6 @@
 import type { AudioChunk } from "./types";
 import type { SttOptions, SttProvider, SttResult } from "./stt";
-import type { LlmCompletionOptions, LlmProvider, LlmStreamChunk } from "./llm";
+import type { LlmCompletionOptions, LlmMessage, LlmProvider, LlmStreamChunk } from "./llm";
 import type { TtsOptions, TtsProvider } from "./tts";
 
 /**
@@ -19,6 +19,28 @@ function baseUrlOf(config: OpenAiConfig): string {
   return (config.baseUrl ?? "https://api.openai.com/v1").replace(/\/$/, "");
 }
 
+/** Serialize one history message to the OpenAI chat-completions wire shape. An
+ *  assistant message that requested tools must echo its `tool_calls`, or the
+ *  API rejects the following `role:"tool"` results. Exported for unit tests. */
+export function toOpenAiMessage(m: LlmMessage): Record<string, unknown> {
+  if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
+    return {
+      role: "assistant",
+      content: m.content ? m.content : null,
+      tool_calls: m.toolCalls.map((call) => ({
+        id: call.id,
+        type: "function",
+        function: { name: call.name, arguments: call.arguments || "{}" },
+      })),
+    };
+  }
+  return {
+    role: m.role,
+    content: m.content,
+    ...(m.toolCallId ? { tool_call_id: m.toolCallId } : {}),
+  };
+}
+
 export class OpenAiLlmProvider implements LlmProvider {
   readonly name = "openai-llm";
   constructor(private readonly config: OpenAiConfig) {}
@@ -29,11 +51,7 @@ export class OpenAiLlmProvider implements LlmProvider {
       stream: true,
       temperature: options.temperature,
       max_tokens: options.maxTokens,
-      messages: options.messages.map((m) => ({
-        role: m.role,
-        content: m.content,
-        ...(m.toolCallId ? { tool_call_id: m.toolCallId } : {}),
-      })),
+      messages: options.messages.map(toOpenAiMessage),
       ...(options.tools
         ? {
             tools: options.tools.map((t) => ({
@@ -46,7 +64,10 @@ export class OpenAiLlmProvider implements LlmProvider {
 
     const response = await fetch(`${baseUrlOf(this.config)}/chat/completions`, {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${this.config.apiKey}` },
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${this.config.apiKey}`,
+      },
       body: JSON.stringify(body),
     });
     if (!response.ok || !response.body) {
@@ -74,7 +95,11 @@ export class OpenAiLlmProvider implements LlmProvider {
           choices?: Array<{
             delta?: {
               content?: string;
-              tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: string } }>;
+              tool_calls?: Array<{
+                index?: number;
+                id?: string;
+                function?: { name?: string; arguments?: string };
+              }>;
             };
             finish_reason?: string | null;
           }>;
@@ -84,11 +109,16 @@ export class OpenAiLlmProvider implements LlmProvider {
         if (delta?.content) {
           yield { textDelta: delta.content, done: false };
         }
-        const toolCall = delta?.tool_calls?.[0];
-        if (toolCall) {
+        // Parallel tool calls stream interleaved deltas keyed by `index`; the
+        // id/name usually arrive only on a call's first delta. Forward every
+        // delta with its index so the consumer can accumulate per call.
+        const toolCalls = delta?.tool_calls ?? [];
+        for (let i = 0; i < toolCalls.length; i += 1) {
+          const toolCall = toolCalls[i]!;
           yield {
             toolCall: {
-              id: toolCall.id ?? "call_0",
+              index: toolCall.index ?? i,
+              id: toolCall.id ?? "",
               name: toolCall.function?.name ?? "",
               argumentsDelta: toolCall.function?.arguments ?? "",
             },
@@ -105,7 +135,10 @@ export class OpenAiSttProvider implements SttProvider {
   readonly name = "openai-stt";
   constructor(private readonly config: OpenAiConfig) {}
 
-  async *transcribe(audio: AsyncIterable<AudioChunk>, options: SttOptions): AsyncIterable<SttResult> {
+  async *transcribe(
+    audio: AsyncIterable<AudioChunk>,
+    options: SttOptions,
+  ): AsyncIterable<SttResult> {
     const parts: Uint8Array[] = [];
     let encoding: AudioChunk["encoding"] = "wav";
     for await (const chunk of audio) {
@@ -135,7 +168,12 @@ export class OpenAiSttProvider implements SttProvider {
       throw new Error(`OpenAI STT error ${response.status}: ${await response.text()}`);
     }
     const json = (await response.json()) as { text: string };
-    yield { transcript: json.text.trim(), isFinal: true, confidence: 1, detectedLanguage: language };
+    yield {
+      transcript: json.text.trim(),
+      isFinal: true,
+      confidence: 1,
+      detectedLanguage: language,
+    };
   }
 }
 
@@ -154,7 +192,10 @@ export class OpenAiTtsProvider implements TtsProvider {
 
     const response = await fetch(`${baseUrlOf(this.config)}/audio/speech`, {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${this.config.apiKey}` },
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${this.config.apiKey}`,
+      },
       body: JSON.stringify({
         model: this.config.model ?? "tts-1",
         voice: options.voiceId || "alloy",

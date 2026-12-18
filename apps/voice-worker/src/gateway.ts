@@ -10,6 +10,34 @@ export interface TestTicketPayload {
   agentId: string;
   organizationId: string;
   exp: number;
+  /** Unique ticket id — each ticket opens at most one session. */
+  jti: string;
+}
+
+/** Max inbound WebSocket frame (a base64 mic clip fits well under this). */
+export const GATEWAY_MAX_PAYLOAD_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Remembers consumed ticket ids until they expire, making test tickets
+ * single-use (a leaked/replayed ticket can't open a second session). In-memory
+ * is sufficient: tickets live ~2 minutes and one worker verifies them.
+ */
+export class UsedTicketStore {
+  private readonly used = new Map<string, number>();
+
+  /** Returns true the first time a jti is seen (and records it), else false. */
+  consume(jti: string, exp: number, now = Math.floor(Date.now() / 1000)): boolean {
+    for (const [id, expiry] of this.used) {
+      if (expiry < now) this.used.delete(id);
+    }
+    if (this.used.has(jti)) return false;
+    this.used.set(jti, exp);
+    return true;
+  }
+
+  get size(): number {
+    return this.used.size;
+  }
 }
 
 /**
@@ -31,11 +59,15 @@ export function verifyTestTicket(
   if (!timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) return null;
   let payload: TestTicketPayload;
   try {
-    payload = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8")) as TestTicketPayload;
+    payload = JSON.parse(
+      Buffer.from(payloadB64, "base64url").toString("utf8"),
+    ) as TestTicketPayload;
   } catch {
     return null;
   }
+  if (!payload || typeof payload !== "object") return null;
   if (!payload.agentId || !payload.organizationId || typeof payload.exp !== "number") return null;
+  if (typeof payload.jti !== "string" || payload.jti.length < 8) return null;
   if (payload.exp < now) return null;
   return payload;
 }
@@ -57,6 +89,8 @@ export interface VoiceGatewayDeps {
   maxSessionsPerDay?: number;
   /** Public-demo cost guard: max caller turns per session (0 = off). */
   maxTurnsPerCall?: number;
+  /** End a session after this much caller inactivity (default 60 s). */
+  idleTimeoutMs?: number;
   logger?: (message: string) => void;
 }
 
@@ -69,6 +103,7 @@ export function startVoiceGateway(deps: VoiceGatewayDeps): WebSocketServer {
   let active = 0;
   let dayKey = new Date().toISOString().slice(0, 10);
   let dayCount = 0;
+  const usedTickets = new UsedTicketStore();
 
   // A real HTTP server so PaaS health checks (GET /) get a 200; the WS gateway
   // attaches to it for the upgrade handshake (a bare WebSocketServer answers
@@ -77,7 +112,7 @@ export function startVoiceGateway(deps: VoiceGatewayDeps): WebSocketServer {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ status: "ok", service: "voice-worker", active }));
   });
-  const wss = new WebSocketServer({ server: httpServer });
+  const wss = new WebSocketServer({ server: httpServer, maxPayload: GATEWAY_MAX_PAYLOAD_BYTES });
 
   wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
     const ticket = new URL(req.url ?? "", "http://localhost").searchParams.get("ticket") ?? "";
@@ -99,7 +134,18 @@ export function startVoiceGateway(deps: VoiceGatewayDeps): WebSocketServer {
       dayCount = 0;
     }
     if (deps.maxSessionsPerDay && dayCount >= deps.maxSessionsPerDay) {
-      ws.send(JSON.stringify({ type: "error", message: "daily demo limit reached — please try again tomorrow" }));
+      ws.send(
+        JSON.stringify({
+          type: "error",
+          message: "daily demo limit reached — please try again tomorrow",
+        }),
+      );
+      ws.close();
+      return;
+    }
+    // Single-use: consumed only once the session is actually admitted.
+    if (!usedTickets.consume(payload.jti, payload.exp)) {
+      ws.send(JSON.stringify({ type: "error", message: "ticket already used" }));
       ws.close();
       return;
     }
@@ -124,7 +170,7 @@ async function runSession(
 ): Promise<void> {
   const serverAudio = deps.serverAudio ?? false;
   const sttServer = deps.sttServer ?? false;
-  const transport = new WebSocketTransport(ws, serverAudio);
+  const transport = new WebSocketTransport(ws, { serverAudio, idleTimeoutMs: deps.idleTimeoutMs });
   try {
     transport.send({ type: "state", state: "connecting" });
     transport.send({ type: "config", serverAudio, sttServer });
@@ -158,7 +204,9 @@ async function runSession(
     });
     await session.run();
   } catch (error) {
-    deps.logger?.(`gateway session failed: ${error instanceof Error ? error.message : String(error)}`);
+    deps.logger?.(
+      `gateway session failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
     transport.send({ type: "error", message: "session failed" });
   } finally {
     await transport.close();

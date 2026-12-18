@@ -151,7 +151,7 @@ function IntegrationRow({
   };
 
   return (
-    <li className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border px-4 py-3">
+    <li className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-white/[0.015] px-4 py-3 transition-colors hover:bg-white/[0.035]">
       <div className="flex min-w-0 flex-col">
         <span className="truncate text-sm font-medium">{integration.provider}</span>
         <span className="text-xs text-muted-foreground">
@@ -212,8 +212,21 @@ function GoogleCalendarCard({
           <div className="flex items-center gap-4">
             <span className="grid h-11 w-11 place-items-center rounded-xl border border-white/10 bg-white/5 text-white/80">
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden>
-                <rect x="3" y="4.5" width="18" height="16" rx="2.5" stroke="currentColor" strokeWidth="1.8" />
-                <path d="M3 9.5h18M8 2.5v4M16 2.5v4M12 13.5v3M10.5 15h3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                <rect
+                  x="3"
+                  y="4.5"
+                  width="18"
+                  height="16"
+                  rx="2.5"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                />
+                <path
+                  d="M3 9.5h18M8 2.5v4M16 2.5v4M12 13.5v3M10.5 15h3"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                />
               </svg>
             </span>
             <div>
@@ -292,7 +305,9 @@ export default function IntegrationsPage() {
   if (!canManage) {
     return (
       <div className="flex flex-col gap-4">
-        <h1 className="text-2xl font-semibold tracking-tight">Integrations</h1>
+        <h1 className="font-display text-[28px] font-semibold leading-tight tracking-tight text-white">
+          Integrations
+        </h1>
         <Alert>You need the ADMIN role or higher to manage integrations.</Alert>
       </div>
     );
@@ -301,7 +316,9 @@ export default function IntegrationsPage() {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Integrations</h1>
+        <h1 className="font-display text-[28px] font-semibold leading-tight tracking-tight text-white">
+          Integrations
+        </h1>
         <p className="mt-1 text-sm text-muted-foreground">
           Connect calendars, CRMs, payments, and telephony providers to this organization.
         </p>
@@ -314,7 +331,8 @@ export default function IntegrationsPage() {
       ) : null}
       {calBanner && !calBanner.ok ? (
         <Alert variant="destructive">
-          Couldn&apos;t connect Google Calendar{calBanner.reason ? ` (${calBanner.reason})` : ""}. Please try again.
+          Couldn&apos;t connect Google Calendar{calBanner.reason ? ` (${calBanner.reason})` : ""}.
+          Please try again.
         </Alert>
       ) : null}
 

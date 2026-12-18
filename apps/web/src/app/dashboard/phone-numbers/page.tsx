@@ -83,8 +83,8 @@ function CreatePhoneNumberForm({
       <CardHeader>
         <CardTitle>Add a phone number</CardTitle>
         <CardDescription>
-          Register a number and optionally route it to an agent. You can change routing and
-          status later.
+          Register a number and optionally route it to an agent. You can change routing and status
+          later.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
@@ -192,7 +192,7 @@ function PhoneNumberRow({
   };
 
   return (
-    <li className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border px-4 py-3">
+    <li className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-white/[0.015] px-4 py-3 transition-colors hover:bg-white/[0.035]">
       <div className="flex flex-col">
         <span className="font-mono font-medium">{phoneNumber.e164}</span>
         <span className="text-xs text-muted-foreground">
@@ -295,7 +295,9 @@ export default function PhoneNumbersPage() {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Phone numbers</h1>
+        <h1 className="font-display text-[28px] font-semibold leading-tight tracking-tight text-white">
+          Phone numbers
+        </h1>
         <p className="mt-1 text-sm text-muted-foreground">
           Numbers that route inbound calls to this organization&rsquo;s agents.
         </p>

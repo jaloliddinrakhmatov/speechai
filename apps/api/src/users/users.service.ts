@@ -24,6 +24,10 @@ export class UsersService {
     });
   }
 
+  setPasswordHash(id: string, hashedPassword: string) {
+    return this.prisma.base.user.update({ where: { id }, data: { hashedPassword } });
+  }
+
   touchLastLogin(id: string) {
     return this.prisma.base.user.update({ where: { id }, data: { lastLoginAt: new Date() } });
   }
@@ -31,7 +35,7 @@ export class UsersService {
   /** The user's memberships (active orgs only), with each organization included. */
   loadMemberships(userId: string) {
     return this.prisma.base.membership.findMany({
-      where: { userId, organization: { deletedAt: null } },
+      where: { userId, organization: { deletedAt: null, status: "ACTIVE" } },
       include: { organization: true },
       orderBy: { createdAt: "asc" },
     });

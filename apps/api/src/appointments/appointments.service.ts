@@ -54,7 +54,10 @@ export class AppointmentsService {
     const page = hasNextPage ? rows.slice(0, take) : rows;
     return {
       data: page.map(toAppointmentDto),
-      pageInfo: { nextCursor: hasNextPage ? (page[page.length - 1]?.id ?? null) : null, hasNextPage },
+      pageInfo: {
+        nextCursor: hasNextPage ? (page[page.length - 1]?.id ?? null) : null,
+        hasNextPage,
+      },
     };
   }
 
@@ -107,6 +110,7 @@ export class AppointmentsService {
         event: "appointment.created",
         channel: "IN_APP",
         body: `Appointment "${dto.title}" booked for ${dto.startsAt}.`,
+        metadata: { appointmentId: appointment.id },
       })
       .catch(() => undefined);
     await this.webhooks
@@ -116,7 +120,10 @@ export class AppointmentsService {
       })
       .catch(() => undefined);
 
-    return toAppointmentDto({ ...appointment, externalCalendarId: externalCalendarId ?? appointment.externalCalendarId });
+    return toAppointmentDto({
+      ...appointment,
+      externalCalendarId: externalCalendarId ?? appointment.externalCalendarId,
+    });
   }
 
   async update(

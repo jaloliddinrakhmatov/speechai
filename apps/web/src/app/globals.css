@@ -14,6 +14,7 @@
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
+  --card: var(--background);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -34,6 +35,7 @@
 
 @theme inline {
   --color-background: var(--background);
+  --color-card: var(--card);
   --color-foreground: var(--foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
@@ -54,7 +56,13 @@
 body {
   background-color: var(--color-background);
   color: var(--color-foreground);
-  font-family: var(--font-sans), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-family:
+    var(--font-sans),
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -201,6 +209,9 @@ body {
 
 .lp-dark {
   --background: #0d0f16;
+  /* Declared here too: a var() inside a custom property resolves where it is
+     declared, so inheriting :root's --card would yield the light background. */
+  --card: #0d0f16;
   --foreground: #f4f4f6;
   --primary: #ffffff;
   --primary-foreground: #0a0b10;
@@ -211,4 +222,114 @@ body {
   --border: rgba(255, 255, 255, 0.1);
   --input: rgba(255, 255, 255, 0.16);
   --ring: var(--lp-accent);
+}
+
+/* ---------------------------------------------------------------------------
+   Dashboard ("app shell") — layered dark surfaces, soft glass cards and a
+   restrained brand glow. Scoped to .app-shell so marketing pages are untouched.
+   --------------------------------------------------------------------------- */
+.app-shell {
+  --background: #0b0c13;
+  --card: rgba(255, 255, 255, 0.028);
+  --card-hover: rgba(255, 255, 255, 0.045);
+  --border: rgba(255, 255, 255, 0.075);
+  --muted-foreground: #8f96a3;
+  background-color: #07080d;
+  background-image:
+    radial-gradient(60rem 28rem at 15% -10%, rgba(var(--lp-accent-rgb), 0.11), transparent 60%),
+    radial-gradient(48rem 24rem at 95% 0%, rgba(var(--lp-accent-2-rgb), 0.07), transparent 60%);
+  background-attachment: fixed;
+}
+
+.app-shell .surface {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.04),
+    0 12px 32px -18px rgba(0, 0, 0, 0.7);
+}
+
+.app-shell .surface-hover {
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    transform 0.2s ease;
+}
+.app-shell .surface-hover:hover {
+  background: var(--card-hover);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+/* Gradient hairline used on highlighted cards. */
+.app-shell .ring-brand {
+  position: relative;
+  isolation: isolate;
+}
+.app-shell .ring-brand::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    135deg,
+    rgba(var(--lp-accent-rgb), 0.55),
+    rgba(var(--lp-accent-2-rgb), 0.35) 45%,
+    transparent 75%
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+.app-shell .text-gradient {
+  background: linear-gradient(90deg, #fff, #c7c9ff 55%, #f0abfc);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Skeleton shimmer for loading states. */
+@keyframes app-shimmer {
+  from {
+    background-position: -200% 0;
+  }
+  to {
+    background-position: 200% 0;
+  }
+}
+.app-shell .skeleton {
+  border-radius: 0.5rem;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.04),
+    rgba(255, 255, 255, 0.09),
+    rgba(255, 255, 255, 0.04)
+  );
+  background-size: 200% 100%;
+  animation: app-shimmer 1.6s linear infinite;
+}
+
+@keyframes app-pulse-dot {
+  0% {
+    box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.5);
+  }
+  100% {
+    box-shadow: 0 0 0 8px rgba(52, 211, 153, 0);
+  }
+}
+.app-shell .live-dot {
+  animation: app-pulse-dot 1.8s ease-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-shell .skeleton,
+  .app-shell .live-dot {
+    animation: none;
+  }
 }

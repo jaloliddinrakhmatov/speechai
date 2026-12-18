@@ -167,7 +167,34 @@ export class TokenService {
     const role = organizationId ? await this.resolveRole(session.userId, organizationId) : null;
     const effectiveOrg = organizationId && role ? organizationId : null;
 
-    return this.issueForSession(session.id, session.userId, effectiveOrg, role, context);
+    // Compare-and-swap rotation: only the request that still holds the current
+    // hash wins. A concurrent (or replayed) use of the same token finds the hash
+    // already rotated (count 0) and is treated as reuse.
+    const refresh = buildRefreshToken(session.id);
+    const swapped = await this.prisma.base.session.updateMany({
+      where: {
+        id: session.id,
+        tokenHash: presentedHash,
+        status: "ACTIVE",
+        expiresAt: { gt: new Date() },
+      },
+      data: {
+        organizationId: effectiveOrg,
+        tokenHash: refresh.tokenHash,
+        lastUsedAt: new Date(),
+        userAgent: context.userAgent,
+        ip: context.ip,
+      },
+    });
+    if (swapped.count === 0) {
+      await this.revokeSession(session.id);
+      this.logger.warn(
+        `Refresh-token reuse (rotation race) for session ${session.id}; session revoked.`,
+      );
+      throw Problems.invalidToken("Refresh token reuse detected; session revoked.");
+    }
+
+    return this.signForSession(session.id, session.userId, effectiveOrg, role, refresh.token);
   }
 
   /**
@@ -194,20 +221,29 @@ export class TokenService {
       },
     });
 
+    return this.signForSession(sessionId, userId, organizationId, role, refresh.token);
+  }
+
+  private async signForSession(
+    sessionId: string,
+    userId: string,
+    organizationId: string | null,
+    role: MembershipRole | null,
+    refreshToken: string,
+  ): Promise<IssuedSessionTokens> {
     const accessToken = await this.signAccessToken({
       sub: userId,
       sid: sessionId,
       org: organizationId,
       role,
     });
-
     return {
       sessionId,
       userId,
       organizationId,
       role,
       accessToken,
-      refreshToken: refresh.token,
+      refreshToken,
       expiresIn: this.accessTtlSeconds,
     };
   }
@@ -221,9 +257,18 @@ export class TokenService {
     await this.redis.denySession(sessionId, this.accessTtlSeconds);
   }
 
-  private async resolveRole(userId: string, organizationId: string): Promise<MembershipRole | null> {
-    const membership = await this.prisma.base.membership.findUnique({
-      where: { organizationId_userId: { organizationId, userId } },
+  private async resolveRole(
+    userId: string,
+    organizationId: string,
+  ): Promise<MembershipRole | null> {
+    // A membership only counts while its organization is live (not soft-deleted
+    // or suspended).
+    const membership = await this.prisma.base.membership.findFirst({
+      where: {
+        organizationId,
+        userId,
+        organization: { deletedAt: null, status: "ACTIVE" },
+      },
       select: { role: true },
     });
     return membership?.role ?? null;

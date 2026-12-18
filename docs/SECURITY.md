@@ -269,6 +269,15 @@ Data" (No. ZRU-547)** a **hard architectural constraint**, not a policy footnote
   tenant-supplied URLs; validate/allowlist schemes and hosts, block private/link-local/metadata
   ranges, resolve-then-pin DNS, and disallow redirects to internal addresses. The api ↔ external
   boundary is an SSRF target.
+  **Implemented (webhooks):** `@ovozai/contracts` `webhookUrlSchema` accepts `https://` only
+  (`http://` solely for localhost dev), no embedded credentials. At delivery the jobs-worker
+  (`apps/jobs-worker/src/ssrf-guard.ts`) resolves the host (all A/AAAA records) and refuses
+  loopback, RFC 1918, CGNAT, link-local/metadata (169.254.0.0/16, `fd00:ec2::254`), ULA,
+  IPv4-mapped IPv6, multicast and reserved ranges; the delivery is marked `FAILED` with
+  `lastError` and not retried. Redirects are never followed (`redirect: "manual"`). Local dev
+  escape hatch: `WEBHOOK_ALLOW_PRIVATE_HOSTS=true` (never in production). **Open gap:** the IP is
+  checked, not pinned — `fetch` re-resolves, so DNS rebinding with a tiny TTL can still race the
+  check; closing it needs a custom undici dispatcher with a pinned `lookup`.
 - **File-upload scanning for knowledge documents.** Documents uploaded to a knowledge base are
   type/size validated, malware-scanned, and stored out-of-band (tenant-scoped keys) before
   indexing; never executed or served inline.

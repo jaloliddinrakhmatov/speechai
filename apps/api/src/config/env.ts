@@ -80,6 +80,9 @@ const envSchema = z
     /** Data-residency region of the PII-bearing stores (Law No. ZRU-547).
      *  Surfaced on readiness/metrics for auditability; "uz" = in-country. */
     DATA_REGION: z.string().default("uz"),
+    /** Reverse-proxy hops to trust for the client IP (`req.ip`). 1 behind a
+     *  single PaaS load balancer; 0 when the API is exposed directly. */
+    TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(1),
 
     // --- Browser "Test Agent" voice gateway (real-voice) ---
     /** Public WebSocket URL of the voice-worker gateway, handed to the browser in
@@ -101,11 +104,15 @@ const envSchema = z
           message: "JWT_ACCESS_SECRET must be set to a strong (>=32 char) value in production",
         });
       }
-      if (env.INTERNAL_SERVICE_TOKEN.startsWith("dev-insecure") || env.INTERNAL_HMAC_SECRET.startsWith("dev-insecure")) {
+      if (
+        env.INTERNAL_SERVICE_TOKEN.startsWith("dev-insecure") ||
+        env.INTERNAL_HMAC_SECRET.startsWith("dev-insecure")
+      ) {
         ctx.addIssue({
           code: "custom",
           path: ["INTERNAL_SERVICE_TOKEN"],
-          message: "INTERNAL_SERVICE_TOKEN and INTERNAL_HMAC_SECRET must be set to strong values in production",
+          message:
+            "INTERNAL_SERVICE_TOKEN and INTERNAL_HMAC_SECRET must be set to strong values in production",
         });
       }
     }

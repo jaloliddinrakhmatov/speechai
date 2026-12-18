@@ -86,34 +86,61 @@ async function rawFetch(
   });
 }
 
-// A single in-flight refresh is shared across concurrent 401s.
-let refreshInFlight: Promise<boolean> | null = null;
+/**
+ * Outcome of a refresh attempt: `ok` (new tokens stored), `rejected` (the
+ * server refused the refresh token — the session is over) or `unavailable`
+ * (network error / 5xx — keep the session and let the caller retry later).
+ */
+type RefreshOutcome = "ok" | "rejected" | "unavailable";
 
-function refreshAccessToken(): Promise<boolean> {
+// A single in-flight refresh is shared across concurrent 401s in this tab.
+let refreshInFlight: Promise<RefreshOutcome> | null = null;
+
+function refreshAccessToken(staleAccessToken: string | null): Promise<RefreshOutcome> {
   if (!refreshInFlight) {
-    refreshInFlight = performRefresh().finally(() => {
+    refreshInFlight = withCrossTabLock(() => performRefresh(staleAccessToken)).finally(() => {
       refreshInFlight = null;
     });
   }
   return refreshInFlight;
 }
 
-async function performRefresh(): Promise<boolean> {
+/**
+ * Serialize refreshes across tabs (Web Locks API where available) so two tabs
+ * never present the same refresh token — the second would look like token
+ * reuse and revoke the session.
+ */
+async function withCrossTabLock<T>(fn: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+  if (!locks) return fn();
+  return locks.request("ovozai.auth.refresh", fn) as Promise<T>;
+}
+
+async function performRefresh(staleAccessToken: string | null): Promise<RefreshOutcome> {
+  // Another tab may have refreshed while we waited for the lock.
+  const current = getAccessToken();
+  if (current && current !== staleAccessToken) return "ok";
+
   const refreshToken = getRefreshToken();
-  if (!refreshToken) return false;
+  if (!refreshToken) return "rejected";
+  let response: Response;
   try {
-    const response = await rawFetch(
+    response = await rawFetch(
       API_ROUTES.auth.refresh,
       { method: "POST", body: { refreshToken }, auth: false },
       null,
     );
-    if (!response.ok) return false;
-    const body: unknown = await response.json();
-    const tokens = authTokensSchema.parse(body);
-    setTokens(tokens);
-    return true;
   } catch {
-    return false;
+    return "unavailable";
+  }
+  if (response.status >= 500) return "unavailable";
+  if (!response.ok) return "rejected";
+  try {
+    const body: unknown = await response.json();
+    setTokens(authTokensSchema.parse(body));
+    return "ok";
+  } catch {
+    return "unavailable";
   }
 }
 
@@ -152,13 +179,15 @@ async function parseBody(response: Response): Promise<unknown> {
 export async function apiFetch(path: string, options: ApiFetchOptions = {}): Promise<unknown> {
   const requireAuth = options.auth ?? true;
 
-  let response = await rawFetch(path, options, requireAuth ? getAccessToken() : null);
+  const sentToken = requireAuth ? getAccessToken() : null;
+  let response = await rawFetch(path, options, sentToken);
 
   if (response.status === 401 && requireAuth) {
-    const refreshed = await refreshAccessToken();
-    if (!refreshed) {
+    const outcome = await refreshAccessToken(sentToken);
+    if (outcome !== "ok") {
       const error = await toApiError(response);
-      signalAuthCleared();
+      // Only a refused refresh ends the session; a network blip does not.
+      if (outcome === "rejected") signalAuthCleared();
       throw error;
     }
     response = await rawFetch(path, options, getAccessToken());

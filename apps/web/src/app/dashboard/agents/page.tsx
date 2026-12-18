@@ -66,12 +66,16 @@ function CreateAgentForm({ onCreated }: { onCreated: (agent: AgentDto) => void }
       <CardHeader>
         <CardTitle>Create an agent</CardTitle>
         <CardDescription>
-          Start with a name and primary language. You can configure the prompt, greeting, and
-          voice afterwards.
+          Start with a name and primary language. You can configure the prompt, greeting, and voice
+          afterwards.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        <form className="flex flex-col gap-4 sm:flex-row sm:items-end" onSubmit={onSubmit} noValidate>
+        <form
+          className="flex flex-col gap-4 sm:flex-row sm:items-end"
+          onSubmit={onSubmit}
+          noValidate
+        >
           <div className="flex-1">
             <FormField
               label="Name"
@@ -153,7 +157,9 @@ export default function AgentsPage() {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Agents</h1>
+        <h1 className="font-display text-[28px] font-semibold leading-tight tracking-tight text-white">
+          Agents
+        </h1>
         <p className="mt-1 text-sm text-muted-foreground">
           AI voice agents that answer calls for this organization.
         </p>
@@ -178,7 +184,7 @@ export default function AgentsPage() {
               {agents.map((agent) => (
                 <li
                   key={agent.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border px-4 py-3"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-white/[0.015] px-4 py-3 transition-colors hover:bg-white/[0.035]"
                 >
                   <div className="flex flex-col">
                     <Link
@@ -187,9 +193,7 @@ export default function AgentsPage() {
                     >
                       {agent.name}
                     </Link>
-                    <span className="text-xs text-muted-foreground">
-                      {agent.defaultLanguage}
-                    </span>
+                    <span className="text-xs text-muted-foreground">{agent.defaultLanguage}</span>
                   </div>
                   <div className="flex items-center gap-2">
                     <AgentStatusBadge status={agent.status} />

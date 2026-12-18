@@ -104,8 +104,10 @@ function bookingFromConfig(config: AgentDto["config"]): BookingForm {
     const hours = b.hours as Record<string, unknown>;
     for (const { key } of DAY_ORDER) {
       const windows = hours[key];
-      const w0 = Array.isArray(windows) && Array.isArray(windows[0]) ? (windows[0] as unknown[]) : null;
-      const w1 = Array.isArray(windows) && Array.isArray(windows[1]) ? (windows[1] as unknown[]) : null;
+      const w0 =
+        Array.isArray(windows) && Array.isArray(windows[0]) ? (windows[0] as unknown[]) : null;
+      const w1 =
+        Array.isArray(windows) && Array.isArray(windows[1]) ? (windows[1] as unknown[]) : null;
       if (w0 && typeof w0[0] === "string" && typeof w0[1] === "string") {
         const day: DayHours = { ...form.days[key], enabled: true, open: w0[0], close: w0[1] };
         if (w1 && typeof w1[0] === "string" && typeof w1[1] === "string") {
@@ -154,10 +156,16 @@ function buildBooking(form: BookingForm): BuildResult {
       const windows: string[][] = [[day.open, day.close]];
       if (day.hasBreak) {
         if (!valid(day.open2) || !valid(day.close2) || day.open2 >= day.close2) {
-          return { ok: false, error: `${label}: afternoon closing must be after afternoon opening.` };
+          return {
+            ok: false,
+            error: `${label}: afternoon closing must be after afternoon opening.`,
+          };
         }
         if (day.open2 < day.close) {
-          return { ok: false, error: `${label}: the afternoon window must start after the morning window ends.` };
+          return {
+            ok: false,
+            error: `${label}: the afternoon window must start after the morning window ends.`,
+          };
         }
         windows.push([day.open2, day.close2]);
       }
@@ -283,7 +291,10 @@ export default function AgentDetailPage() {
       return;
     }
     // Merge onto the existing config so other keys (e.g. consentAnnouncement) survive.
-    const mergedConfig = { ...((agent?.config as Record<string, unknown> | null) ?? {}), booking: booking.value };
+    const mergedConfig = {
+      ...((agent?.config as Record<string, unknown> | null) ?? {}),
+      booking: booking.value,
+    };
 
     const parsed = updateAgentRequestSchema.safeParse({
       name: form.name,
@@ -352,7 +363,7 @@ export default function AgentDetailPage() {
           ← Back to agents
         </Link>
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-2xl font-semibold tracking-tight">
+          <h1 className="font-display text-[28px] font-semibold leading-tight tracking-tight text-white">
             {agent ? agent.name : "Agent"}
           </h1>
           {agent ? <AgentStatusBadge status={agent.status} /> : null}
@@ -393,7 +404,9 @@ export default function AgentDetailPage() {
                     label="Default language"
                     name="defaultLanguage"
                     value={form.defaultLanguage}
-                    onChange={(e) => update({ defaultLanguage: languageSchema.parse(e.target.value) })}
+                    onChange={(e) =>
+                      update({ defaultLanguage: languageSchema.parse(e.target.value) })
+                    }
                     error={fieldErrors.defaultLanguage}
                     disabled={!canManage}
                   >
@@ -469,7 +482,7 @@ export default function AgentDetailPage() {
                 </div>
               </div>
 
-              <div className="flex flex-col gap-4 rounded-md border border-border p-4">
+              <div className="flex flex-col gap-4 rounded-xl border border-border p-4">
                 <div className="flex flex-col gap-1">
                   <h3 className="text-sm font-semibold">Business hours &amp; booking</h3>
                   <p className="text-xs text-muted-foreground">
@@ -523,7 +536,8 @@ export default function AgentDetailPage() {
                     onChange={(e) => updateBooking({ enforceHours: e.target.checked })}
                     disabled={!canManage}
                   />
-                  Enforce business hours <span className="text-muted-foreground">(off = always open)</span>
+                  Enforce business hours{" "}
+                  <span className="text-muted-foreground">(off = always open)</span>
                 </label>
 
                 {form.booking.enforceHours ? (
@@ -650,7 +664,7 @@ export default function AgentDetailPage() {
                 {versions.map((version) => (
                   <li
                     key={version.id}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border px-4 py-3"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-white/[0.015] px-4 py-3 transition-colors hover:bg-white/[0.035]"
                   >
                     <div className="flex flex-col">
                       <span className="font-medium">Version {version.version}</span>

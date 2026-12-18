@@ -1,5 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { Prisma } from "@ovozai/database";
+import { Prisma, type AppointmentStatus, type CallStatus } from "@ovozai/database";
 import { computeWer, cosineSimilarity, type EmbeddingProvider } from "@ovozai/integrations";
 import type {
   BookAppointmentToolRequest,
@@ -49,6 +49,29 @@ function orderedLanguages(primary: Language): Language[] {
   return [primary, ...all.filter((l) => l !== primary)];
 }
 
+/** Placeholder phone for a caller with no caller ID and no stated phone. */
+export const PLACEHOLDER_PHONE = "+000000000000";
+
+/** Appointment statuses that occupy capacity and can be rescheduled/canceled. */
+const ACTIVE_APPOINTMENT_STATUSES: AppointmentStatus[] = ["PENDING", "CONFIRMED"];
+
+/** Call states after which the in-call tools (book/check/reschedule/cancel) are refused. */
+const TERMINAL_CALL_STATUSES = new Set<CallStatus>([
+  "COMPLETED",
+  "FAILED",
+  "NO_ANSWER",
+  "BUSY",
+  "CANCELED",
+  "TRANSFERRED",
+]);
+
+/** Reject an explicit end that does not come after the start (422). */
+function assertEndAfterStart(start: Date, end: Date | null): void {
+  if (end && (Number.isNaN(end.getTime()) || end.getTime() <= start.getTime())) {
+    throw Problems.unprocessable("The appointment end time must be after its start time.");
+  }
+}
+
 function periodKeyFor(date: Date): string {
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
 }
@@ -93,10 +116,21 @@ export class InternalService {
     const organizationId = agent.organizationId;
     const language = dto.language ?? agent.defaultLanguage;
 
+    // Link a returning caller (by carrier caller ID only) so the call shows up in
+    // the customer's history and right-to-erasure finds every one of their calls.
+    const knownCustomer = dto.fromE164
+      ? await this.prisma.base.customer.findFirst({
+          where: { organizationId, phoneE164: dto.fromE164, deletedAt: null },
+          orderBy: { createdAt: "asc" },
+          select: { id: true },
+        })
+      : null;
+
     const call = await this.prisma.base.call.create({
       data: {
         organizationId,
         agentId: agent.id,
+        customerId: knownCustomer?.id ?? null,
         phoneNumberId,
         direction: dto.direction,
         status: "RINGING",
@@ -230,18 +264,30 @@ export class InternalService {
     const call = await this.loadCall(callId);
     await this.prisma.base.call.update({
       where: { id: call.id },
-      data: { status: "TRANSFERRED", transferredTo: dto.target, endedReason: `transfer_${dto.mode}` },
+      data: {
+        status: "TRANSFERRED",
+        transferredTo: dto.target,
+        endedReason: `transfer_${dto.mode}`,
+      },
     });
     await this.prisma.base.callEvent.create({
       data: {
         callId: call.id,
         organizationId: call.organizationId,
         type: "call.transferred",
-        payload: { target: dto.target, mode: dto.mode, reason: dto.reason } as Prisma.InputJsonValue,
+        payload: {
+          target: dto.target,
+          mode: dto.mode,
+          reason: dto.reason,
+        } as Prisma.InputJsonValue,
       },
     });
     await this.webhooks
-      .dispatch(call.organizationId, "call.transferred", { callId: call.id, target: dto.target, mode: dto.mode })
+      .dispatch(call.organizationId, "call.transferred", {
+        callId: call.id,
+        target: dto.target,
+        mode: dto.mode,
+      })
       .catch(() => undefined);
     await this.audit.record({
       organizationId: call.organizationId,
@@ -332,12 +378,17 @@ export class InternalService {
    * booking policy: no past slots, inside business hours, and never past
    * capacity (no double-booking). On a clash it returns `booked: false` with the
    * nearest open alternatives so the agent can offer them instead of failing.
+   *
+   * The availability check and the insert run inside one transaction holding a
+   * per-org advisory lock, so two concurrent bookings for the same slot serialize
+   * (the second sees the first and is refused). Side effects (calendar sync,
+   * notifications, webhooks) run after commit, outside the lock.
    */
   async bookAppointment(
     callId: string,
     dto: BookAppointmentToolRequest,
   ): Promise<BookAppointmentToolResponse> {
-    const call = await this.loadCall(callId);
+    const call = await this.loadActiveCall(callId);
     const organizationId = call.organizationId;
     const now = new Date();
     const policy = await this.loadBookingPolicy(call.agentId);
@@ -346,71 +397,38 @@ export class InternalService {
       throw Problems.unprocessable("Could not understand the requested appointment time.");
     }
     const explicitEnd = dto.endsAt ? toInstant(dto.endsAt, policy.timezone) : null;
+    assertEndAfterStart(start, explicitEnd);
     const durationMin =
       dto.durationMinutes ?? durationMinutesBetween(start, explicitEnd, policy.slotMinutes);
-
-    const existing = await this.loadActiveAppointments(organizationId);
-    const check = checkSlotAvailability(start, durationMin, existing, policy, now);
-    if (!check.available) {
-      return this.unavailableBooking(check.reason, check.suggestions, policy, call.language);
-    }
-
-    // The name the caller states on the call is authoritative: set it on a newly
-    // created customer AND update an existing one matched by phone, so the booking
-    // reflects who is actually on the call rather than a stale record.
-    // (`prisma.base` is the unscoped internal client — `update` is allowed here.)
+    // Store exactly the interval that was checked for conflicts.
+    const endsAt = new Date(start.getTime() + durationMin * 60_000);
     const spokenName = dto.customerName?.trim() || undefined;
-    let customerId = call.customerId;
-    if (!customerId) {
-      const phone = dto.phone ?? call.fromE164 ?? null;
-      if (phone) {
-        const existingCustomer = await this.prisma.base.customer.findFirst({
-          where: { organizationId, phoneE164: phone, deletedAt: null },
-        });
-        if (existingCustomer) {
-          customerId = existingCustomer.id;
-          if (spokenName && spokenName !== existingCustomer.name) {
-            await this.prisma.base.customer.update({
-              where: { id: existingCustomer.id },
-              data: { name: spokenName },
-            });
-          }
-        } else {
-          customerId = (
-            await this.prisma.base.customer.create({
-              data: { organizationId, phoneE164: phone, name: spokenName },
-            })
-          ).id;
-        }
-      } else {
-        const created = await this.prisma.base.customer.create({
-          data: { organizationId, phoneE164: "+000000000000", name: spokenName ?? "Caller" },
-        });
-        customerId = created.id;
-      }
-      await this.prisma.base.call.update({ where: { id: call.id }, data: { customerId } });
-    } else if (spokenName) {
-      // The call is already linked to a customer, but the caller just gave a name —
-      // keep the record current.
-      await this.prisma.base.customer.updateMany({
-        where: { id: customerId, organizationId, name: { not: spokenName } },
-        data: { name: spokenName },
-      });
-    }
 
-    const endsAt = explicitEnd ?? new Date(start.getTime() + durationMin * 60_000);
-    const appointment = await this.prisma.base.appointment.create({
-      data: {
-        organizationId,
-        customerId,
-        agentId: call.agentId,
-        callId: call.id,
-        title: dto.title,
-        notes: dto.notes,
-        startsAt: start,
-        endsAt,
-      },
+    const outcome = await this.withBookingLock(organizationId, async (tx) => {
+      const existing = await this.loadActiveAppointments(tx, organizationId, call.agentId);
+      const check = checkSlotAvailability(start, durationMin, existing, policy, now);
+      if (!check.available) {
+        return { booked: false as const, reason: check.reason, suggestions: check.suggestions };
+      }
+      const customerId = await this.resolveCallerCustomer(tx, call, dto.phone, spokenName);
+      const appointment = await tx.appointment.create({
+        data: {
+          organizationId,
+          customerId,
+          agentId: call.agentId,
+          callId: call.id,
+          title: dto.title,
+          notes: dto.notes,
+          startsAt: start,
+          endsAt,
+        },
+      });
+      return { booked: true as const, appointment, customerId };
     });
+    if (!outcome.booked) {
+      return this.unavailableBooking(outcome.reason, outcome.suggestions, policy, call.language);
+    }
+    const { appointment, customerId } = outcome;
 
     await this.audit.record({
       organizationId,
@@ -438,6 +456,7 @@ export class InternalService {
         event: "appointment.created",
         channel: "IN_APP",
         body: `Appointment "${dto.title}" was booked by the agent during a call.`,
+        metadata: { appointmentId: appointment.id },
       })
       .catch(() => undefined);
     await this.webhooks
@@ -463,7 +482,7 @@ export class InternalService {
     callId: string,
     dto: CheckAvailabilityToolRequest,
   ): Promise<CheckAvailabilityToolResponse> {
-    const call = await this.loadCall(callId);
+    const call = await this.loadActiveCall(callId);
     const now = new Date();
     const policy = await this.loadBookingPolicy(call.agentId);
     const start = toInstant(dto.startsAt, policy.timezone);
@@ -471,7 +490,11 @@ export class InternalService {
       throw Problems.unprocessable("Could not understand the requested appointment time.");
     }
     const durationMin = dto.durationMinutes ?? policy.slotMinutes;
-    const existing = await this.loadActiveAppointments(call.organizationId);
+    const existing = await this.loadActiveAppointments(
+      this.prisma.base,
+      call.organizationId,
+      call.agentId,
+    );
     const check = checkSlotAvailability(start, durationMin, existing, policy, now);
     return {
       available: check.available,
@@ -488,43 +511,59 @@ export class InternalService {
     callId: string,
     dto: RescheduleAppointmentToolRequest,
   ): Promise<RescheduleAppointmentToolResponse> {
-    const call = await this.loadCall(callId);
+    const call = await this.loadActiveCall(callId);
     const organizationId = call.organizationId;
     const now = new Date();
     const policy = await this.loadBookingPolicy(call.agentId);
-
-    const target = await this.findTargetAppointment(call, dto.appointmentId);
-    if (!target) return { rescheduled: false, reason: "not_found" };
 
     const start = toInstant(dto.newStartsAt, policy.timezone);
     if (Number.isNaN(start.getTime())) {
       throw Problems.unprocessable("Could not understand the requested appointment time.");
     }
     const explicitEnd = dto.newEndsAt ? toInstant(dto.newEndsAt, policy.timezone) : null;
-    const durationMin =
-      dto.durationMinutes ??
-      durationMinutesBetween(
-        start,
-        explicitEnd,
-        durationMinutesBetween(target.startsAt, target.endsAt, policy.slotMinutes),
-      );
+    assertEndAfterStart(start, explicitEnd);
 
-    const existing = await this.loadActiveAppointments(organizationId);
-    const check = checkSlotAvailability(start, durationMin, existing, policy, now, target.id);
-    if (!check.available) {
+    const outcome = await this.withBookingLock(organizationId, async (tx) => {
+      const target = await this.findTargetAppointment(tx, call, dto.appointmentId);
+      if (!target) return { rescheduled: false as const, reason: "not_found" as const };
+
+      const durationMin =
+        dto.durationMinutes ??
+        durationMinutesBetween(
+          start,
+          explicitEnd,
+          durationMinutesBetween(target.startsAt, target.endsAt, policy.slotMinutes),
+        );
+      const existing = await this.loadActiveAppointments(tx, organizationId, call.agentId);
+      const check = checkSlotAvailability(start, durationMin, existing, policy, now, target.id);
+      if (!check.available) {
+        return {
+          rescheduled: false as const,
+          reason: check.reason,
+          suggestions: check.suggestions,
+        };
+      }
+      const endsAt = new Date(start.getTime() + durationMin * 60_000);
+      await tx.appointment.update({
+        where: { id: target.id },
+        data: { startsAt: start, endsAt },
+      });
+      return { rescheduled: true as const, target };
+    });
+
+    if (!outcome.rescheduled) {
+      if (outcome.reason === "not_found") return { rescheduled: false, reason: "not_found" };
       return {
         rescheduled: false,
-        reason: check.reason,
-        suggestions: check.suggestions.map((d) => d.toISOString()),
-        suggestionsText: check.suggestions.map((d) => formatWhen(d, policy.timezone, call.language)),
+        reason: outcome.reason,
+        suggestions: outcome.suggestions.map((d) => d.toISOString()),
+        suggestionsText: outcome.suggestions.map((d) =>
+          formatWhen(d, policy.timezone, call.language),
+        ),
       };
     }
+    const { target } = outcome;
 
-    const endsAt = explicitEnd ?? new Date(start.getTime() + durationMin * 60_000);
-    await this.prisma.base.appointment.update({
-      where: { id: target.id },
-      data: { startsAt: start, endsAt },
-    });
     await this.audit.record({
       organizationId,
       actorType: "SYSTEM",
@@ -538,6 +577,7 @@ export class InternalService {
         event: "appointment.rescheduled",
         channel: "IN_APP",
         body: `An appointment was rescheduled by the agent during a call.`,
+        metadata: { appointmentId: target.id },
       })
       .catch(() => undefined);
     await this.webhooks
@@ -561,17 +601,18 @@ export class InternalService {
     callId: string,
     dto: CancelAppointmentToolRequest,
   ): Promise<CancelAppointmentToolResponse> {
-    const call = await this.loadCall(callId);
+    const call = await this.loadActiveCall(callId);
     const organizationId = call.organizationId;
     const policy = await this.loadBookingPolicy(call.agentId);
 
-    const target = await this.findTargetAppointment(call, dto.appointmentId);
+    const target = await this.findTargetAppointment(this.prisma.base, call, dto.appointmentId);
     if (!target) return { canceled: false, reason: "not_found" };
 
-    await this.prisma.base.appointment.update({
-      where: { id: target.id },
+    const result = await this.prisma.base.appointment.updateMany({
+      where: { id: target.id, organizationId, status: { in: ACTIVE_APPOINTMENT_STATUSES } },
       data: { status: "CANCELED" },
     });
+    if (result.count === 0) return { canceled: false, reason: "not_found" };
     await this.audit.record({
       organizationId,
       actorType: "SYSTEM",
@@ -585,6 +626,7 @@ export class InternalService {
         event: "appointment.canceled",
         channel: "IN_APP",
         body: `An appointment was canceled by the agent during a call.`,
+        metadata: { appointmentId: target.id },
       })
       .catch(() => undefined);
     await this.webhooks
@@ -597,6 +639,92 @@ export class InternalService {
       startsAt: target.startsAt.toISOString(),
       startsAtText: formatWhen(target.startsAt, policy.timezone, call.language),
     };
+  }
+
+  /**
+   * Run `fn` in a transaction holding a per-organization advisory lock, so the
+   * availability check + write of concurrent bookings/reschedules serialize.
+   */
+  private withBookingLock<T>(
+    organizationId: string,
+    fn: (tx: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<T> {
+    return this.prisma.base.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${organizationId}))`;
+        return fn(tx);
+      },
+      { maxWait: 5_000, timeout: 15_000 },
+    );
+  }
+
+  /**
+   * The customer a booking is attached to. Identity comes ONLY from the call
+   * (an already-linked customer, or the carrier caller ID `fromE164`). The
+   * LLM-supplied `phone` is caller-controlled, so it is never used to match,
+   * link, or rename an existing customer — it is only stored as contact info on
+   * a freshly created customer when the call has no caller ID.
+   */
+  private async resolveCallerCustomer(
+    db: Prisma.TransactionClient,
+    call: {
+      id: string;
+      organizationId: string;
+      customerId: string | null;
+      fromE164: string | null;
+    },
+    statedPhone: string | undefined,
+    spokenName: string | undefined,
+  ): Promise<string> {
+    const organizationId = call.organizationId;
+    if (call.customerId) {
+      // Linked via the carrier caller ID; the caller just gave a name — keep it current.
+      if (spokenName) {
+        await db.customer.updateMany({
+          where: {
+            id: call.customerId,
+            organizationId,
+            deletedAt: null,
+            name: { not: spokenName },
+          },
+          data: { name: spokenName },
+        });
+      }
+      return call.customerId;
+    }
+
+    let customerId: string;
+    if (call.fromE164) {
+      const existingCustomer = await db.customer.findFirst({
+        where: { organizationId, phoneE164: call.fromE164, deletedAt: null },
+        orderBy: { createdAt: "asc" },
+      });
+      if (existingCustomer) {
+        customerId = existingCustomer.id;
+        if (spokenName && spokenName !== existingCustomer.name) {
+          await db.customer.update({ where: { id: customerId }, data: { name: spokenName } });
+        }
+      } else {
+        customerId = (
+          await db.customer.create({
+            data: { organizationId, phoneE164: call.fromE164, name: spokenName },
+          })
+        ).id;
+      }
+    } else {
+      // No caller ID: always a fresh customer; the stated phone is contact info only.
+      customerId = (
+        await db.customer.create({
+          data: {
+            organizationId,
+            phoneE164: statedPhone?.trim() || PLACEHOLDER_PHONE,
+            name: spokenName ?? "Caller",
+          },
+        })
+      ).id;
+    }
+    await db.call.update({ where: { id: call.id }, data: { customerId } });
+    return customerId;
   }
 
   /** Build an unavailable `book_appointment` response with speakable alternatives. */
@@ -624,13 +752,23 @@ export class InternalService {
     return parseBookingPolicy(agent?.config ?? null);
   }
 
-  /** Active (bookable) appointments from ~now onward, for conflict detection. */
-  private async loadActiveAppointments(organizationId: string): Promise<ExistingAppointment[]> {
-    const rows = await this.prisma.base.appointment.findMany({
+  /**
+   * Active (bookable) appointments from ~now onward, for conflict detection.
+   * Capacity is per agent (each agent carries its own booking policy): counts the
+   * agent's appointments plus unassigned ones (staff-booked without an agent),
+   * which conservatively occupy every agent's capacity.
+   */
+  private async loadActiveAppointments(
+    db: Prisma.TransactionClient,
+    organizationId: string,
+    agentId: string | null,
+  ): Promise<ExistingAppointment[]> {
+    const rows = await db.appointment.findMany({
       where: {
         organizationId,
-        status: { in: ["PENDING", "CONFIRMED"] },
+        status: { in: ACTIVE_APPOINTMENT_STATUSES },
         startsAt: { gte: new Date(Date.now() - 3_600_000) },
+        ...(agentId ? { OR: [{ agentId }, { agentId: null }] } : {}),
       },
       select: { id: true, startsAt: true, endsAt: true },
     });
@@ -638,39 +776,53 @@ export class InternalService {
   }
 
   /**
-   * The appointment a reschedule/cancel acts on: an explicit id (scoped to the
-   * call's org and still active), else the caller's soonest upcoming appointment.
+   * The appointment a reschedule/cancel acts on — always one of the CALLER's own
+   * (customer resolved from the call / carrier caller ID): an explicit id that
+   * belongs to that customer and is still active, else their soonest upcoming
+   * appointment. Null when the call has no identifiable customer.
    */
   private async findTargetAppointment(
+    db: Prisma.TransactionClient,
     call: { organizationId: string; customerId: string | null; fromE164: string | null },
     appointmentId: string | undefined,
   ) {
-    if (appointmentId) {
-      return this.prisma.base.appointment.findFirst({
-        where: {
-          id: appointmentId,
-          organizationId: call.organizationId,
-          status: { in: ["PENDING", "CONFIRMED"] },
-        },
-      });
-    }
     let customerId = call.customerId;
     if (!customerId && call.fromE164) {
-      const customer = await this.prisma.base.customer.findFirst({
+      const customer = await db.customer.findFirst({
         where: { organizationId: call.organizationId, phoneE164: call.fromE164, deletedAt: null },
+        orderBy: { createdAt: "asc" },
       });
       customerId = customer?.id ?? null;
     }
     if (!customerId) return null;
-    return this.prisma.base.appointment.findFirst({
+    if (appointmentId) {
+      return db.appointment.findFirst({
+        where: {
+          id: appointmentId,
+          organizationId: call.organizationId,
+          customerId,
+          status: { in: ACTIVE_APPOINTMENT_STATUSES },
+        },
+      });
+    }
+    return db.appointment.findFirst({
       where: {
         organizationId: call.organizationId,
         customerId,
-        status: { in: ["PENDING", "CONFIRMED"] },
+        status: { in: ACTIVE_APPOINTMENT_STATUSES },
         startsAt: { gte: new Date(Date.now() - 3_600_000) },
       },
       orderBy: { startsAt: "asc" },
     });
+  }
+
+  /** Load a call that is still live — tool routes are refused once it has ended. */
+  private async loadActiveCall(callId: string) {
+    const call = await this.loadCall(callId);
+    if (TERMINAL_CALL_STATUSES.has(call.status)) {
+      throw Problems.conflict("The call has already ended; this action is no longer allowed.");
+    }
+    return call;
   }
 
   private async loadCall(callId: string) {

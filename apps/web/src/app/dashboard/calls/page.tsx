@@ -9,14 +9,7 @@ import {
   type CallDto,
   type CallStatus,
 } from "@ovozai/contracts";
-import {
-  Alert,
-  Button,
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@ovozai/ui";
+import { Alert, Button, Card, CardContent, CardHeader, CardTitle } from "@ovozai/ui";
 import { listCalls, type ListCallsParams } from "@/lib/calls-api";
 import { describeError } from "@/lib/form";
 import { formatDateTime, formatDuration, localInputToIso } from "@/lib/datetime";
@@ -31,7 +24,7 @@ type CallFilters = Pick<ListCallsParams, "status" | "direction" | "from" | "to">
 
 function CallRow({ call }: { call: CallDto }) {
   return (
-    <li className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border px-4 py-3">
+    <li className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-white/[0.015] px-4 py-3 transition-colors hover:bg-white/[0.035]">
       <div className="flex flex-col">
         <Link
           href={`/dashboard/calls/${call.id}`}
@@ -113,7 +106,9 @@ export default function CallsPage() {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Calls</h1>
+        <h1 className="font-display text-[28px] font-semibold leading-tight tracking-tight text-white">
+          Calls
+        </h1>
         <p className="mt-1 text-sm text-muted-foreground">
           Call history for this organization, newest first.
         </p>

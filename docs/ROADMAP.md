@@ -61,7 +61,7 @@ Stand up a clean, reproducible development runway: the full monorepo skeleton, t
 - [ ] **Landing page shows backend connection status** by calling the health endpoint
 - [ ] Environment management with a complete **`.env.example`**; no secrets committed
 - [ ] **Baseline automated tests** — Vitest unit test(s) + a Playwright check of the landing page's status indicator
-- [ ] CI running the Turborepo task graph (build, lint, test) on every change
+- [x] CI running the Turborepo task graph (build, typecheck, lint, test) on every push/PR to `main` — `.github/workflows/ci.yml` (added post-Phase-7; before that this item was not actually in the repo)
 - [ ] `README` with setup/run instructions
 
 ### Exit Criteria

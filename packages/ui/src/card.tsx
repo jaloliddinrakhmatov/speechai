@@ -12,7 +12,7 @@ export const Card = React.forwardRef<HTMLDivElement, CardProps>(function Card(
     <div
       ref={ref}
       className={cn(
-        "rounded-lg border border-border bg-background text-foreground shadow-sm",
+        "rounded-2xl border border-border bg-card text-foreground shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04),0_12px_32px_-18px_rgba(0,0,0,0.6)]",
         className,
       )}
       {...props}
@@ -36,7 +36,7 @@ export const CardTitle = React.forwardRef<HTMLHeadingElement, CardTitleProps>(fu
   return (
     <h3
       ref={ref}
-      className={cn("text-lg font-semibold leading-none tracking-tight", className)}
+      className={cn("text-base font-semibold leading-none tracking-tight", className)}
       {...props}
     />
   );

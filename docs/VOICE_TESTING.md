@@ -12,7 +12,8 @@
 | Piece | State |
 | --- | --- |
 | Browser → voice-worker **WebSocket gateway** | ✅ real, wired, tested |
-| **Ticketed auth** (API-issued, HMAC-signed, short-lived) | ✅ |
+| **Ticketed auth** (API-issued, HMAC-signed, short-lived, **single-use** via `jti`) | ✅ |
+| **Abuse limits** (2 MB frames, ~1.5 MB mic clip, 1000-char text, 3 queued turns, 60 s idle timeout, 30 turns/call default) | ✅ |
 | Real **CallSession** (greeting, tools, transcript, lifecycle, barge-in) | ✅ |
 | **Type-to-talk** conversation through the real loop | ✅ works now |
 | **Real LLM** (Groq *or* NeuronAI, Uzbek) | ✅ with an API key (§5) |
@@ -133,5 +134,7 @@ WAV and streams it to the browser to play (replacing the browser voice).
 | "Failed to fetch" creating the test session | API (3001) not up — see §1 dev-watch note. |
 | "WebSocket connection error" | voice-worker gateway not running, or `VOICE_WS_PUBLIC_URL` / `VOICE_WS_PORT` mismatch. |
 | "invalid or expired ticket" | Ticket older than `VOICE_TEST_SESSION_TTL_SECONDS` (default 120s) — click Start again; or `INTERNAL_HMAC_SECRET` differs between api and voice-worker. |
+| "ticket already used" | Tickets are single-use — each Start must mint a new one (`POST /agents/:id/test-session`). |
+| "session ended after inactivity" | No caller input for 60 s after the agent finished speaking. Start again. |
 | Agent gives a generic answer | No knowledge base attached to the agent, or ingestion hasn't finished (jobs-worker running?). |
 | Mic button does nothing | Browser denied permission; live STT also needs a real provider (§5). |

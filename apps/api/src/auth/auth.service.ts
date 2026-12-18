@@ -98,23 +98,32 @@ export class AuthService {
 
     const memberships = await this.users.loadMemberships(user.id);
     const active = memberships[0];
-    const issued = await this.tokens.createSession({
-      userId: user.id,
-      organizationId: active?.organizationId ?? null,
-      role: active?.role ?? null,
-      userAgent: ctx.userAgent,
-      ip: ctx.ip,
-    });
-    await this.users.touchLastLogin(user.id);
-    await this.audit.record({
-      organizationId: active?.organizationId ?? null,
-      actorType: "USER",
-      actorId: user.id,
-      action: "auth.login",
-      targetType: "User",
-      targetId: user.id,
-      ip: ctx.ip,
-    });
+    // Independent writes run concurrently: each DB round trip costs real latency
+    // when the API and the database are in different regions.
+    const [issued] = await Promise.all([
+      this.tokens.createSession({
+        userId: user.id,
+        organizationId: active?.organizationId ?? null,
+        role: active?.role ?? null,
+        userAgent: ctx.userAgent,
+        ip: ctx.ip,
+      }),
+      this.users.touchLastLogin(user.id),
+      this.audit.record({
+        organizationId: active?.organizationId ?? null,
+        actorType: "USER",
+        actorId: user.id,
+        action: "auth.login",
+        targetType: "User",
+        targetId: user.id,
+        ip: ctx.ip,
+      }),
+      // Upgrade hashes created with older (slower) parameters, best-effort.
+      this.passwords
+        .rehashIfNeeded(user.hashedPassword ?? "", dto.password)
+        .then((rehashed) => (rehashed ? this.users.setPasswordHash(user.id, rehashed) : undefined))
+        .catch(() => undefined),
+    ]);
     return this.buildSession(issued, user, memberships);
   }
 
@@ -159,10 +168,16 @@ export class AuthService {
     ctx: RequestContext,
   ): Promise<AuthSession> {
     const membership = await this.prisma.base.membership.findUnique({
-      where: { organizationId_userId: { organizationId: dto.organizationId, userId: principal.userId } },
+      where: {
+        organizationId_userId: { organizationId: dto.organizationId, userId: principal.userId },
+      },
       include: { organization: true },
     });
-    if (!membership || membership.organization.deletedAt) {
+    if (
+      !membership ||
+      membership.organization.deletedAt ||
+      membership.organization.status !== "ACTIVE"
+    ) {
       throw Problems.forbidden("You are not a member of that organization.");
     }
 
@@ -192,11 +207,13 @@ export class AuthService {
 
   /** Current user, memberships, and active organization. */
   async me(principal: UserPrincipal): Promise<MeResponse> {
-    const user = await this.users.findById(principal.userId);
+    const [user, memberships] = await Promise.all([
+      this.users.findById(principal.userId),
+      this.users.loadMemberships(principal.userId),
+    ]);
     if (!user) {
       throw Problems.unauthorized();
     }
-    const memberships = await this.users.loadMemberships(user.id);
     return {
       user: toUserDto(user),
       activeOrganization: this.activeOrg(principal.organizationId, memberships),
@@ -258,6 +275,9 @@ export class AuthService {
   }
 
   private summaries(memberships: MembershipWithOrg[]): MembershipSummary[] {
-    return memberships.map((m) => ({ organization: toOrganizationDto(m.organization), role: m.role }));
+    return memberships.map((m) => ({
+      organization: toOrganizationDto(m.organization),
+      role: m.role,
+    }));
   }
 }

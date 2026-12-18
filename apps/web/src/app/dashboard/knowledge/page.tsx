@@ -20,11 +20,7 @@ import {
 } from "@ovozai/ui";
 import { useAuth } from "@/lib/auth-context";
 import { listAgents } from "@/lib/agents-api";
-import {
-  createKnowledgeBase,
-  deleteKnowledgeBase,
-  listKnowledgeBases,
-} from "@/lib/knowledge-api";
+import { createKnowledgeBase, deleteKnowledgeBase, listKnowledgeBases } from "@/lib/knowledge-api";
 import { describeError, zodFieldErrors, type FieldErrors } from "@/lib/form";
 import { FormField } from "@/components/form-field";
 import { SelectField } from "@/components/select-field";
@@ -80,7 +76,11 @@ function CreateKnowledgeBaseForm({
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        <form className="flex flex-col gap-4 sm:flex-row sm:items-end" onSubmit={onSubmit} noValidate>
+        <form
+          className="flex flex-col gap-4 sm:flex-row sm:items-end"
+          onSubmit={onSubmit}
+          noValidate
+        >
           <div className="flex-1">
             <FormField
               label="Name"
@@ -173,7 +173,9 @@ export default function KnowledgePage() {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Knowledge</h1>
+        <h1 className="font-display text-[28px] font-semibold leading-tight tracking-tight text-white">
+          Knowledge
+        </h1>
         <p className="mt-1 text-sm text-muted-foreground">
           Knowledge bases the agent retrieves answers from.
         </p>
@@ -196,7 +198,7 @@ export default function KnowledgePage() {
               {bases.map((base) => (
                 <li
                   key={base.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border px-4 py-3"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-white/[0.015] px-4 py-3 transition-colors hover:bg-white/[0.035]"
                 >
                   <div className="flex flex-col">
                     <Link

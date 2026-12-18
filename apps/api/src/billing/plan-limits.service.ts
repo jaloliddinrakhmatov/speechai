@@ -25,15 +25,21 @@ export class PlanLimitsService {
   }
 
   private async maxAgents(organizationId: string): Promise<number | null> {
+    // Only a live subscription (ACTIVE/TRIALING, inside its paid period) grants
+    // the paid plan; past-due/canceled/incomplete/expired ones fall back to free.
     const subscription = await this.prisma.base.subscription.findFirst({
-      where: { organizationId },
+      where: {
+        organizationId,
+        status: { in: ["ACTIVE", "TRIALING"] },
+        currentPeriodEnd: { gt: new Date() },
+      },
       include: { plan: true },
     });
     const planLimits = (subscription?.plan.limits ?? null) as { maxAgents?: unknown } | null;
     if (planLimits && typeof planLimits.maxAgents === "number") {
       return planLimits.maxAgents;
     }
-    // No subscription → fall back to the free plan's limit.
+    // No live subscription → fall back to the free plan's limit.
     const free = await this.prisma.base.plan.findFirst({ where: { code: "free" } });
     const freeLimits = (free?.limits ?? null) as { maxAgents?: unknown } | null;
     return freeLimits && typeof freeLimits.maxAgents === "number" ? freeLimits.maxAgents : null;

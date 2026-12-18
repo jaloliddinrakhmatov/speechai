@@ -8,7 +8,8 @@ loadEnv();
 loadEnv({ path: "../../.env" });
 
 /**
- * Idempotent seed: platform plans + a ready-to-demo organization with a
+ * Idempotent seed: platform plans (always) + — only when SEED_DEMO=true, or
+ * outside production — a ready-to-demo organization with a
  * login, a free subscription, and an ACTIVE Uzbek voice agent (salon
  * receptionist) so a public demo works out of the box — no knowledge-base
  * ingestion needed (the salon facts live in the agent's system prompt, and
@@ -77,7 +78,8 @@ const SYSTEM_PROMPT = [
   "Javoblaringiz qisqa (1–2 gap) va tabiiy bo'lsin.",
 ].join("\n");
 
-const GREETING = "Assalomu alaykum! Luxe go'zallik saloniga xush kelibsiz. Sizga qanday yordam beraman?";
+const GREETING =
+  "Assalomu alaykum! Luxe go'zallik saloniga xush kelibsiz. Sizga qanday yordam beraman?";
 
 async function main(): Promise<void> {
   const connectionString = process.env.DATABASE_URL;
@@ -93,17 +95,58 @@ async function main(): Promise<void> {
     // Platform plan catalog (safe in all environments, including production).
     const plans = [
       { code: "free", name: "Free", priceCents: 0, limits: { maxAgents: 1, includedMinutes: 100 } },
-      { code: "starter", name: "Starter", priceCents: 49_000_000, limits: { maxAgents: 5, includedMinutes: 1000 } },
-      { code: "growth", name: "Growth", priceCents: 149_000_000, limits: { maxAgents: 20, includedMinutes: 5000 } },
+      {
+        code: "starter",
+        name: "Starter",
+        priceCents: 49_000_000,
+        limits: { maxAgents: 5, includedMinutes: 1000 },
+      },
+      {
+        code: "growth",
+        name: "Growth",
+        priceCents: 149_000_000,
+        limits: { maxAgents: 20, includedMinutes: 5000 },
+      },
     ];
     for (const plan of plans) {
       await prisma.plan.upsert({
         where: { code: plan.code },
-        update: { name: plan.name, priceCents: plan.priceCents, limits: plan.limits, currency: "UZS" },
+        update: {
+          name: plan.name,
+          priceCents: plan.priceCents,
+          limits: plan.limits,
+          currency: "UZS",
+        },
         create: { ...plan, currency: "UZS" },
       });
     }
     console.log(`Seeded ${plans.length} plans`);
+
+    // The demo tenant has a public, shareable password — never create it in a
+    // production database unless the deployment explicitly opts in.
+    const seedDemo =
+      process.env.SEED_DEMO === "true" ||
+      (process.env.SEED_DEMO !== "false" && process.env.NODE_ENV !== "production");
+    if (!seedDemo) {
+      console.log("Skipping demo organization (set SEED_DEMO=true to seed it in production)");
+      return;
+    }
+
+    // Never adopt a real tenant that happens to own the "demo" slug: if the org
+    // exists and has any member other than the demo user, refuse.
+    const existingOrg = await prisma.organization.findUnique({
+      where: { slug: "demo" },
+      select: { id: true, memberships: { select: { user: { select: { email: true } } } } },
+    });
+    const foreignMembers = (existingOrg?.memberships ?? []).filter(
+      (m) => m.user.email !== DEMO_EMAIL,
+    );
+    if (foreignMembers.length > 0) {
+      throw new Error(
+        'Refusing to seed: an organization with slug "demo" already exists and has members other than ' +
+          `${DEMO_EMAIL}. Rename that organization's slug or seed with SEED_DEMO=false.`,
+      );
+    }
 
     const organization = await prisma.organization.upsert({
       where: { slug: "demo" },
@@ -164,7 +207,12 @@ async function main(): Promise<void> {
     await prisma.agentVersion.upsert({
       where: { agentId_version: { agentId: agent.id, version: 1 } },
       update: { config: AGENT_CONFIG },
-      create: { agentId: agent.id, organizationId: organization.id, version: 1, config: AGENT_CONFIG },
+      create: {
+        agentId: agent.id,
+        organizationId: organization.id,
+        version: 1,
+        config: AGENT_CONFIG,
+      },
     });
 
     // Knowledge base (FAQ), pre-embedded with the local lexical embedder so the
@@ -214,7 +262,9 @@ async function main(): Promise<void> {
 
     console.log(`Seeded organization "${organization.slug}" with owner ${user.email}`);
     console.log(`Seeded ACTIVE agent "${agent.name}" (${agent.id})`);
-    console.log(`Seeded knowledge base "${kb.name}" with ${FAQ_ITEMS.length} chunks (${embedder.model})`);
+    console.log(
+      `Seeded knowledge base "${kb.name}" with ${FAQ_ITEMS.length} chunks (${embedder.model})`,
+    );
     console.log(`\nDemo login →  ${DEMO_EMAIL}  /  ${DEMO_PASSWORD}`);
   } finally {
     await prisma.$disconnect();

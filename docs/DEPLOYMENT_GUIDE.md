@@ -28,11 +28,15 @@ jobs-worker; the voice-worker's `VOICE_WS_PORT` must match the api's `VOICE_WS_P
 1. **Dockerfiles** — one per app. API is CommonJS (`nest build` → `node dist/main.js`); workers are
    ESM (`tsup` → `node dist/main.js`); web is `next build` / `next start`. Build from the monorepo
    root so `workspace:*`/`catalog:` resolve; run `pnpm db:generate` in the image that needs Prisma.
-2. **CI** — add `.github/workflows` running `pnpm build && typecheck && lint && test` on PRs, and an
-   image build/publish on main. (The roadmap referenced CI; it is not in the repo.)
+2. **CI** — `.github/workflows/ci.yml` runs `pnpm build && typecheck && lint && test` on every
+   push/PR to `main`. Still to add: an image build/publish job on main.
 3. **Migrations in deploy** — run `prisma migrate deploy` (not `dev`) as a release step; then the
    out-of-band RLS role once per cluster (`infrastructure/rls/create-app-role.sql`, superuser), and
-   `pnpm db:seed` for the Plan catalog.
+   `pnpm db:seed` for the Plan catalog. With `NODE_ENV=production` the seed creates **only the
+   plans**; the public demo tenant (`demo@ovozai.uz` / shared password, org slug `demo`) is seeded
+   only when `SEED_DEMO=true` is set explicitly (the hosted demo does this). Outside production it is
+   seeded unless `SEED_DEMO=false`. The seed refuses to run if an org with slug `demo` already
+   exists with members other than the demo user.
 4. **Secrets** — move every key out of `.env` into the platform's secret manager; generate strong
    `JWT_ACCESS_SECRET`, `INTERNAL_*` (`openssl rand -hex 32`).
 5. **Backups** — automated PostgreSQL snapshots + object-store versioning + a **tested restore**.
@@ -79,7 +83,8 @@ number → agent via the existing `phone-numbers` routing. **Verify interop befo
 - [ ] Provision: VM (UZ region), Postgres 16+, Redis 7, S3 bucket, domain + TLS.
 - [ ] Add Dockerfiles + a production compose; build images in CI.
 - [ ] Set all env/secrets in the secret manager (strong values).
-- [ ] `prisma migrate deploy` → `create-app-role.sql` (superuser) → set `DATABASE_APP_URL` → `db:seed`.
+- [ ] `prisma migrate deploy` → `create-app-role.sql` (superuser) → set `DATABASE_APP_URL` → `db:seed`
+      (plans only; add `SEED_DEMO=true` only for a public demo environment).
 - [ ] Deploy web/api/jobs-worker/voice-worker; confirm `/health/ready` = 200 and `/metrics` scrapes.
 - [ ] Configure voice providers (NeuronAI/Groq keys + credits); run the voice smoke against staging.
 - [ ] Enable backups + test a restore; wire monitoring + alerts.

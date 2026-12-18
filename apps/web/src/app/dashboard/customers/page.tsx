@@ -2,11 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
-import {
-  createCustomerRequestSchema,
-  roleSatisfies,
-  type CustomerDto,
-} from "@ovozai/contracts";
+import { createCustomerRequestSchema, roleSatisfies, type CustomerDto } from "@ovozai/contracts";
 import {
   Alert,
   Badge,
@@ -185,7 +181,9 @@ export default function CustomersPage() {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Customers</h1>
+        <h1 className="font-display text-[28px] font-semibold leading-tight tracking-tight text-white">
+          Customers
+        </h1>
         <p className="mt-1 text-sm text-muted-foreground">
           People who have contacted or been contacted by this organization.
         </p>
@@ -235,7 +233,7 @@ export default function CustomersPage() {
               {customers.map((customer) => (
                 <li
                   key={customer.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border px-4 py-3"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-white/[0.015] px-4 py-3 transition-colors hover:bg-white/[0.035]"
                 >
                   <div className="flex flex-col">
                     <Link
@@ -267,7 +265,8 @@ export default function CustomersPage() {
                         void navigator.clipboard?.writeText(customer.id);
                         setCopiedId(customer.id);
                         window.setTimeout(
-                          () => setCopiedId((current) => (current === customer.id ? null : current)),
+                          () =>
+                            setCopiedId((current) => (current === customer.id ? null : current)),
                           1500,
                         );
                       }}
