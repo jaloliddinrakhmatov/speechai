@@ -3,6 +3,7 @@ import { ConfigService } from "@nestjs/config";
 import { Queue } from "bullmq";
 import IORedis from "ioredis";
 import { EMBEDDING_JOB_NAME, JOB_QUEUES, type EmbeddingJob } from "@ovozai/contracts";
+import { resolveRedisUrl } from "../redis/redis-url";
 
 /**
  * BullMQ producer for knowledge-document ingestion jobs. Uses a lazily-connected
@@ -16,9 +17,11 @@ export class IngestionQueue implements OnModuleDestroy {
   private readonly queue: Queue;
 
   constructor(config: ConfigService) {
-    const url = config.get<string>("REDIS_URL") ?? "redis://localhost:6379";
+    const url = resolveRedisUrl(config.get<string>("REDIS_URL"));
     this.connection = new IORedis(url, { maxRetriesPerRequest: null, lazyConnect: true });
-    this.connection.on("error", (error) => this.logger.debug(`Ingestion Redis error: ${error.message}`));
+    this.connection.on("error", (error) =>
+      this.logger.debug(`Ingestion Redis error: ${error.message}`),
+    );
     this.queue = new Queue(JOB_QUEUES.embedding, { connection: this.connection });
   }
 

@@ -3,6 +3,7 @@ import { ConfigService } from "@nestjs/config";
 import { Queue } from "bullmq";
 import IORedis from "ioredis";
 import { CALL_ANALYSIS_JOB_NAME, JOB_QUEUES, type CallAnalysisJob } from "@ovozai/contracts";
+import { resolveRedisUrl } from "../redis/redis-url";
 
 /** Grace period before analysing, so late transcript turns/events land first. */
 const ANALYSIS_DELAY_MS = 5_000;
@@ -15,7 +16,7 @@ export class CallAnalysisQueue implements OnModuleDestroy {
   private readonly queue: Queue;
 
   constructor(config: ConfigService) {
-    const url = config.get<string>("REDIS_URL") ?? "redis://localhost:6379";
+    const url = resolveRedisUrl(config.get<string>("REDIS_URL"));
     this.connection = new IORedis(url, { maxRetriesPerRequest: null, lazyConnect: true });
     this.connection.on("error", (error) =>
       this.logger.debug(`Call-analysis Redis error: ${error.message}`),

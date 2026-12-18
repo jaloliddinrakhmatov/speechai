@@ -8,6 +8,7 @@ import {
   telegramUpdateJobId,
   type TelegramUpdateJob,
 } from "@ovozai/contracts";
+import { resolveRedisUrl } from "../redis/redis-url";
 
 /**
  * BullMQ producer handing raw Telegram updates to the voice-worker (which runs
@@ -21,7 +22,7 @@ export class TelegramUpdateQueue implements OnModuleDestroy {
   private readonly queue: Queue;
 
   constructor(config: ConfigService) {
-    const url = config.get<string>("REDIS_URL") ?? "redis://localhost:6379";
+    const url = resolveRedisUrl(config.get<string>("REDIS_URL"));
     this.connection = new IORedis(url, { maxRetriesPerRequest: null, lazyConnect: true });
     this.connection.on("error", (error) =>
       this.logger.debug(`Telegram-update Redis error: ${error.message}`),

@@ -3,6 +3,7 @@ import { ConfigService } from "@nestjs/config";
 import { Queue } from "bullmq";
 import IORedis from "ioredis";
 import { JOB_QUEUES } from "@ovozai/contracts";
+import { resolveRedisUrl } from "../redis/redis-url";
 
 /**
  * Best-effort BullMQ queue-depth probe for the /metrics endpoint (Phase 7). Reads
@@ -17,11 +18,16 @@ export class QueueMetrics implements OnModuleDestroy {
   private readonly queues: Record<string, Queue>;
 
   constructor(config: ConfigService) {
-    const url = config.get<string>("REDIS_URL") ?? "redis://localhost:6379";
+    const url = resolveRedisUrl(config.get<string>("REDIS_URL"));
     this.connection = new IORedis(url, { maxRetriesPerRequest: null, lazyConnect: true });
-    this.connection.on("error", (error) => this.logger.debug(`Queue-metrics Redis error: ${error.message}`));
+    this.connection.on("error", (error) =>
+      this.logger.debug(`Queue-metrics Redis error: ${error.message}`),
+    );
     this.queues = Object.fromEntries(
-      Object.values(JOB_QUEUES).map((name) => [name, new Queue(name, { connection: this.connection })]),
+      Object.values(JOB_QUEUES).map((name) => [
+        name,
+        new Queue(name, { connection: this.connection }),
+      ]),
     );
   }
 
@@ -35,7 +41,13 @@ export class QueueMetrics implements OnModuleDestroy {
       const results = await this.withTimeout(
         Promise.all(
           Object.entries(this.queues).map(async ([name, queue]) => {
-            const counts = await queue.getJobCounts("waiting", "active", "delayed", "failed", "completed");
+            const counts = await queue.getJobCounts(
+              "waiting",
+              "active",
+              "delayed",
+              "failed",
+              "completed",
+            );
             return { name, counts };
           }),
         ),

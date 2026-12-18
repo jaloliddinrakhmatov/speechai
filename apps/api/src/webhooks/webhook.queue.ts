@@ -3,6 +3,7 @@ import { ConfigService } from "@nestjs/config";
 import { Queue } from "bullmq";
 import IORedis from "ioredis";
 import { JOB_QUEUES, WEBHOOK_JOB_NAME, type WebhookJob } from "@ovozai/contracts";
+import { resolveRedisUrl } from "../redis/redis-url";
 
 /** BullMQ producer for outbound webhook deliveries (consumed by apps/jobs-worker). */
 @Injectable()
@@ -12,9 +13,11 @@ export class WebhookQueue implements OnModuleDestroy {
   private readonly queue: Queue;
 
   constructor(config: ConfigService) {
-    const url = config.get<string>("REDIS_URL") ?? "redis://localhost:6379";
+    const url = resolveRedisUrl(config.get<string>("REDIS_URL"));
     this.connection = new IORedis(url, { maxRetriesPerRequest: null, lazyConnect: true });
-    this.connection.on("error", (error) => this.logger.debug(`Webhook Redis error: ${error.message}`));
+    this.connection.on("error", (error) =>
+      this.logger.debug(`Webhook Redis error: ${error.message}`),
+    );
     this.queue = new Queue(JOB_QUEUES.webhook, { connection: this.connection });
   }
 

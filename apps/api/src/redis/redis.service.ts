@@ -1,6 +1,7 @@
 import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import Redis from "ioredis";
+import { resolveRedisUrl } from "./redis-url";
 
 /** Result of a rate-limit check. `allowed` is fail-open when Redis is down. */
 export interface RateLimitResult {
@@ -22,7 +23,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   readonly client: Redis;
 
   constructor(config: ConfigService) {
-    const url = config.get<string>("REDIS_URL") ?? "redis://localhost:6379";
+    const url = resolveRedisUrl(config.get<string>("REDIS_URL"));
     this.client = new Redis(url, {
       lazyConnect: true,
       connectTimeout: 2000,
