@@ -1,23 +1,25 @@
-# Render Blueprint — SpeechAI backend (api + voice-worker + Redis).
-# The web app deploys separately to Vercel; PostgreSQL is Neon (external, free).
-# The jobs-worker is omitted for the free demo (the knowledge base is pre-seeded,
-# so the voice agent, booking and dashboard all work). Redis (Render Key Value,
-# free) backs auth rate limiting + instant session revocation.
+# Render Blueprint — SpeechAI backend (api + jobs-worker + voice-worker).
+# The web app deploys separately to Vercel; PostgreSQL is Neon (external, free);
+# Redis is Upstash (external, free tier, TLS `rediss://` URL).
 #
-# Latency note: keep the API in the SAME region as the database. Neon runs in
-# Frankfurt (eu-central-1); a service in another region pays a cross-ocean round
-# trip on every query. Render can't move an existing service between regions —
-# recreate ovozai-api / ovozai-voice / ovozai-redis with `region: frankfurt`.
+# Free-tier layout:
+#   - ovozai-api runs TWO processes: the jobs-worker (BullMQ: call analysis,
+#     KB ingestion, webhooks, usage rollups, retention) in the background and the
+#     Nest API in the foreground. No paid background-worker service needed.
+#   - ovozai-voice runs the browser Test-Agent gateway + the Telegram AI
+#     receptionist consumer. Free instances sleep without HTTP traffic, so the
+#     API pings VOICE_WAKE_URL whenever a Telegram message is enqueued.
+#   - BULLMQ_* knobs slow down idle polling so the workers stay well inside
+#     Upstash's free command quota (new jobs still wake workers immediately).
+#
+# Latency note: Render can't move a service between regions. These services are
+# in oregon; Neon is in Frankfurt (each query pays a cross-ocean round trip).
 #
 # Secrets are NEVER committed — set the `sync: false` vars in the Render dashboard:
-#   ovozai-api:   DATABASE_URL, CORS_ORIGINS, APP_WEB_URL, VOICE_WS_PUBLIC_URL,
-#                 TELEGRAM_BOT_TOKEN, TELEGRAM_BOT_USERNAME (optional: Telegram notifications)
-#   ovozai-voice: VOICE_API_URL, VOICE_STT_API_KEY, VOICE_LLM_API_KEY, VOICE_TTS_API_KEY
-# Post-call AI analysis runs in the jobs-worker (not deployed here). When you add it
-# as a Render background worker, give it DATABASE_URL, REDIS_URL, APP_WEB_URL,
-# ANTHROPIC_API_KEY (sync: false; unset → local heuristic analyzer),
-# CALL_ANALYSIS_MODEL (default claude-opus-5-5) and TELEGRAM_BOT_TOKEN (sync: false).
-# Without the jobs-worker, ended calls stay "Analysing…" (PENDING) in the dashboard.
+#   ovozai-api:   DATABASE_URL, REDIS_URL (Upstash), ANTHROPIC_API_KEY, CORS_ORIGINS,
+#                 APP_WEB_URL, VOICE_WS_PUBLIC_URL, TELEGRAM_BOT_TOKEN, TELEGRAM_BOT_USERNAME
+#   ovozai-voice: VOICE_API_URL, REDIS_URL (same Upstash URL), ANTHROPIC_API_KEY,
+#                 ELEVENLABS_API_KEY, VOICE_TTS_VOICE_ID (e.g. "uz:<id>,en:<id>")
 # INTERNAL_SERVICE_TOKEN / INTERNAL_HMAC_SECRET are generated on the api and shared
 # to the voice-worker via `fromService`, so the HMAC on the internal channel matches.
 services:
@@ -29,8 +31,9 @@ services:
     # Migrations run on every deploy (free instances have no preDeployCommand).
     # The advisory lock is disabled because Neon's pooled endpoint (PgBouncer,
     # transaction mode) can't hold session locks; there is a single instance.
-    buildCommand: pnpm install --frozen-lockfile && pnpm db:generate && PRISMA_SCHEMA_DISABLE_ADVISORY_LOCK=1 pnpm db:migrate:deploy && pnpm exec turbo run build --filter=@ovozai/api
-    startCommand: node apps/api/dist/main.js
+    buildCommand: pnpm install --frozen-lockfile && pnpm db:generate && PRISMA_SCHEMA_DISABLE_ADVISORY_LOCK=1 pnpm db:migrate:deploy && pnpm exec turbo run build --filter=@ovozai/api --filter=@ovozai/jobs-worker
+    # jobs-worker in the background, the API in the foreground (owns the port).
+    startCommand: sh -c 'node apps/jobs-worker/dist/main.js & exec node apps/api/dist/main.js'
     healthCheckPath: /api/v1/health
     envVars:
       - key: NODE_ENV
@@ -43,11 +46,9 @@ services:
         generateValue: true
       - key: INTERNAL_HMAC_SECRET
         generateValue: true
+      # Upstash Redis (rediss://default:<password>@<host>:6379).
       - key: REDIS_URL
-        fromService:
-          type: keyvalue
-          name: ovozai-redis
-          property: connectionString
+        sync: false
       # One proxy hop (Render's load balancer) → req.ip is the real client.
       - key: TRUST_PROXY_HOPS
         value: "1"
@@ -57,18 +58,31 @@ services:
         sync: false
       - key: VOICE_WS_PUBLIC_URL
         sync: false
-      # Telegram notifications (optional; unset → "not configured").
+      # Telegram owner notifications (optional; unset → "not configured").
       - key: TELEGRAM_BOT_TOKEN
         sync: false
       - key: TELEGRAM_BOT_USERNAME
         sync: false
-      # Telegram AI receptionist (docs/TELEGRAM.md): this service's public https
-      # URL → customer bots use webhooks (a sleeping free instance can't long-poll).
+      # Telegram AI receptionist: customer bots use webhooks to this URL (a
+      # sleeping free instance can't long-poll); each message also wakes the voice service.
       - key: PUBLIC_API_URL
-        sync: false
-      # Encrypts stored customer bot tokens (openssl rand -hex 32). Required in production.
+        value: https://ovozai-api.onrender.com
+      - key: VOICE_WAKE_URL
+        value: https://ovozai-voice.onrender.com/
+      # Encrypts stored customer bot tokens (any long random value).
       - key: SECRETS_ENCRYPTION_KEY
+        generateValue: true
+      # Post-call AI analysis in the jobs-worker (unset key → local heuristic analyzer).
+      - key: ANTHROPIC_API_KEY
         sync: false
+      - key: CALL_ANALYSIS_MODEL
+        value: claude-opus-5-5
+      - key: JOBS_WORKER_CONCURRENCY
+        value: "2"
+      - key: BULLMQ_DRAIN_DELAY_S
+        value: "300"
+      - key: BULLMQ_STALLED_INTERVAL_MS
+        value: "300000"
       - key: EMBEDDING_PROVIDER
         value: local
       - key: LOG_FORMAT
@@ -99,27 +113,27 @@ services:
           type: web
           name: ovozai-api
           envVarKey: INTERNAL_HMAC_SECRET
+      # Speech: ElevenLabs (Scribe STT + multilingual TTS), key = ELEVENLABS_API_KEY.
       - key: VOICE_STT_PROVIDER
-        value: neuronai
-      - key: VOICE_STT_BASE_URL
-        value: https://my.neuronai.uz/api/v1
-      - key: VOICE_STT_API_KEY
-        sync: false
-      - key: VOICE_LLM_PROVIDER
-        value: openai
-      - key: VOICE_LLM_BASE_URL
-        value: https://api.groq.com/openai/v1
-      - key: VOICE_LLM_MODEL
-        value: qwen/qwen3.8-27b
-      - key: VOICE_LLM_API_KEY
-        sync: false
+        value: elevenlabs
+      - key: VOICE_STT_MODEL
+        value: scribe_v2
       - key: VOICE_TTS_PROVIDER
-        value: neuronai
+        value: elevenlabs
       - key: VOICE_TTS_MODEL
-        value: kamron
-      - key: VOICE_TTS_API_KEY
+        value: eleven_v4_turbo
+      - key: ELEVENLABS_API_KEY
         sync: false
-      # Cost guards for a public demo (NeuronAI STT/TTS are billed per request).
+      - key: VOICE_TTS_VOICE_ID
+        sync: false
+      # Agent LLM: Claude Haiku 5.5, key = ANTHROPIC_API_KEY.
+      - key: VOICE_LLM_PROVIDER
+        value: anthropic
+      - key: VOICE_LLM_MODEL
+        value: claude-haiku-5-5
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      # Cost guards for a public demo.
       - key: VOICE_WORKER_MAX_SESSIONS
         value: "3"
       - key: VOICE_MAX_SESSIONS_PER_DAY
@@ -128,15 +142,8 @@ services:
         value: "16"
       # Telegram AI receptionist: consumes the api's `telegram-update` queue.
       - key: REDIS_URL
-        fromService:
-          type: keyvalue
-          name: ovozai-redis
-          property: connectionString
-
-  # Free Render Key Value (Redis-compatible), reachable only on the private
-  # network (empty allow-list). Must be in the same region as ovozai-api.
-  - type: keyvalue
-    name: ovozai-redis
-    plan: free
-    maxmemoryPolicy: allkeys-lru
-    ipAllowList: []
+        sync: false
+      - key: BULLMQ_DRAIN_DELAY_S
+        value: "300"
+      - key: BULLMQ_STALLED_INTERVAL_MS
+        value: "300000"

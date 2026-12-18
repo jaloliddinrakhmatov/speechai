@@ -10,8 +10,13 @@ import { TelegramUpdateQueue } from "./telegram-update.queue";
  * and dropped. Throws when the queue is unavailable so the caller can retry
  * (webhook → 503, Telegram redelivers; poller → offset is not advanced).
  */
+/** At most one wake-up ping per this window (a burst of messages needs one). */
+const WAKE_THROTTLE_MS = 60_000;
+
 @Injectable()
 export class TelegramIngestService {
+  private lastWakeAt = 0;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly queue: TelegramUpdateQueue,
@@ -35,6 +40,7 @@ export class TelegramIngestService {
       enqueued += 1;
     }
     if (enqueued > 0) {
+      this.wakeVoiceWorker();
       await this.prisma.base.telegramBot
         .updateMany({
           where: { id: bot.id, organizationId: bot.organizationId },
@@ -43,5 +49,18 @@ export class TelegramIngestService {
         .catch(() => undefined);
     }
     return { enqueued };
+  }
+
+  /**
+   * The voice-worker consumes the queue, but on a free host that sleeps when it
+   * gets no HTTP traffic (Render free) it would never see the job. When
+   * `VOICE_WAKE_URL` is set (its public health URL), ping it — fire-and-forget,
+   * throttled — so it boots and drains the queue. Unset → nothing is sent.
+   */
+  private wakeVoiceWorker(now = Date.now()): void {
+    const url = process.env.VOICE_WAKE_URL?.trim();
+    if (!url || now - this.lastWakeAt < WAKE_THROTTLE_MS) return;
+    this.lastWakeAt = now;
+    void fetch(url, { signal: AbortSignal.timeout(90_000) }).catch(() => undefined);
   }
 }

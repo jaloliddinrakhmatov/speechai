@@ -157,18 +157,18 @@ export function loadVoiceWorkerConfig(): VoiceWorkerConfig {
     llmEffort: parseLlmEffort(process.env.VOICE_LLM_EFFORT),
     ttsProvider,
     providerApiKey: process.env.VOICE_PROVIDER_API_KEY,
-    providerBaseUrl: process.env.VOICE_PROVIDER_BASE_URL,
+    providerBaseUrl: process.env.VOICE_PROVIDER_BASE_URL || undefined,
     sttApiKey: process.env.VOICE_STT_API_KEY || elevenLabsKey(sttProvider),
-    sttBaseUrl: process.env.VOICE_STT_BASE_URL,
+    sttBaseUrl: process.env.VOICE_STT_BASE_URL || undefined,
     // Claude falls back to the shared ANTHROPIC_API_KEY (also used for call analysis).
     llmApiKey:
       process.env.VOICE_LLM_API_KEY ||
       (process.env.VOICE_LLM_PROVIDER === "anthropic"
         ? process.env.ANTHROPIC_API_KEY || undefined
         : undefined),
-    llmBaseUrl: process.env.VOICE_LLM_BASE_URL,
+    llmBaseUrl: process.env.VOICE_LLM_BASE_URL || undefined,
     ttsApiKey: process.env.VOICE_TTS_API_KEY || elevenLabsKey(ttsProvider),
-    ttsBaseUrl: process.env.VOICE_TTS_BASE_URL,
+    ttsBaseUrl: process.env.VOICE_TTS_BASE_URL || undefined,
     sttModel: process.env.VOICE_STT_MODEL,
     llmModel: process.env.VOICE_LLM_MODEL,
     ttsModel: process.env.VOICE_TTS_MODEL,

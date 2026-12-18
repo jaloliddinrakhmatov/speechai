@@ -19,6 +19,7 @@ import {
 } from "@ovozai/contracts";
 import { createStorageProvider, createTelegramBot } from "@ovozai/integrations";
 import { getRedisConnectionOptions } from "./redis-connection";
+import { workerTuningFromEnv } from "./worker-tuning";
 import { createPrismaClient, loadWorkerEnv } from "./db";
 import { createEmbedderFromEnv } from "./embedder";
 import { processEmbeddingJob } from "./embedding-processor";
@@ -32,6 +33,7 @@ import { TelegramCallAlerts } from "./telegram-alerts";
 loadWorkerEnv();
 
 const concurrency = Number(process.env.JOBS_WORKER_CONCURRENCY ?? 5);
+const tuning = workerTuningFromEnv();
 // SSRF escape hatch for local dev (deliver webhooks to localhost / LAN hosts).
 const allowPrivateWebhookHosts = process.env.WEBHOOK_ALLOW_PRIVATE_HOSTS === "true";
 if (allowPrivateWebhookHosts && process.env.NODE_ENV === "production") {
@@ -104,7 +106,7 @@ const worker = new Worker(
       throw error;
     }
   },
-  { connection: getRedisConnectionOptions(), concurrency },
+  { connection: getRedisConnectionOptions(), ...tuning, concurrency },
 );
 
 worker.on("error", (error) =>
@@ -124,7 +126,7 @@ const webhookWorker = new Worker(
     const data = webhookJobSchema.parse(job.data);
     return processWebhookJob({ prisma, allowPrivateHosts: allowPrivateWebhookHosts }, data);
   },
-  { connection: getRedisConnectionOptions(), concurrency },
+  { connection: getRedisConnectionOptions(), ...tuning, concurrency },
 );
 webhookWorker.on("error", (error) =>
   console.error("[jobs-worker] webhook worker error:", error.message),
@@ -139,7 +141,7 @@ const usageWorker = new Worker(
     const data = usageRollupJobSchema.parse(job.data);
     return processUsageRollupJob({ prisma }, data);
   },
-  { connection: getRedisConnectionOptions(), concurrency },
+  { connection: getRedisConnectionOptions(), ...tuning, concurrency },
 );
 usageWorker.on("error", (error) =>
   console.error("[jobs-worker] usage worker error:", error.message),
@@ -154,7 +156,7 @@ const retentionWorker = new Worker(
     const data = retentionSweepJobSchema.parse(job.data);
     return processRetentionSweepJob({ prisma, storage }, data);
   },
-  { connection: getRedisConnectionOptions(), concurrency },
+  { connection: getRedisConnectionOptions(), ...tuning, concurrency },
 );
 retentionWorker.on("error", (error) =>
   console.error("[jobs-worker] retention worker error:", error.message),
@@ -192,7 +194,7 @@ const callAnalysisWorker = new Worker(
     }
   },
   // Low concurrency: each job may be an LLM call.
-  { connection: getRedisConnectionOptions(), concurrency: Math.min(concurrency, 2) },
+  { connection: getRedisConnectionOptions(), ...tuning, concurrency: Math.min(concurrency, 2) },
 );
 callAnalysisWorker.on("error", (error) =>
   console.error("[jobs-worker] call-analysis worker error:", error.message),

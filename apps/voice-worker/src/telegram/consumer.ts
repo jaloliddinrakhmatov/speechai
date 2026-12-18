@@ -32,7 +32,17 @@ export function startTelegramConsumer(options: TelegramConsumerOptions): {
     async (job: Job) => {
       await options.manager.handleUpdate(telegramUpdateJobSchema.parse(job.data));
     },
-    { connection, concurrency: options.concurrency },
+    {
+      connection,
+      concurrency: options.concurrency,
+      // Same idle-polling knobs as the jobs-worker (metered Redis, e.g. Upstash free).
+      ...(Number(process.env.BULLMQ_DRAIN_DELAY_S) > 0
+        ? { drainDelay: Number(process.env.BULLMQ_DRAIN_DELAY_S) }
+        : {}),
+      ...(Number(process.env.BULLMQ_STALLED_INTERVAL_MS) > 0
+        ? { stalledInterval: Number(process.env.BULLMQ_STALLED_INTERVAL_MS) }
+        : {}),
+    },
   );
   worker.on("failed", (job, error) =>
     options.logger(`[telegram] update ${job?.id ?? "?"} failed: ${error.message}`),
