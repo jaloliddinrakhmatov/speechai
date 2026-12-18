@@ -2,6 +2,8 @@ import type { LlmProvider, SttProvider, StorageProvider, TtsProvider } from "@ov
 import { CallSession } from "./call-session";
 import { LiveKitTransport, type InboundFrame, type MediaIO } from "./livekit-transport";
 import type { VoiceInternalClient } from "./internal-client";
+import { isQuotaExceededError, languageFromPhone, playQuotaExceeded } from "./quota";
+import type { AudioTransport } from "./transport";
 
 /** 16 kHz mono is ideal for ASR; 48 kHz mono is LiveKit's native playback rate. */
 const STT_RATE = 16000;
@@ -36,7 +38,15 @@ export async function runLiveKitCall(opts: LiveKitCallOptions): Promise<void> {
   const log = opts.logger ?? (() => {});
   const rtc = await import("@livekit/rtc-node");
   const { AccessToken } = await import("livekit-server-sdk");
-  const { Room, RoomEvent, AudioStream, AudioSource, LocalAudioTrack, AudioFrame, TrackPublishOptions } = rtc;
+  const {
+    Room,
+    RoomEvent,
+    AudioStream,
+    AudioSource,
+    LocalAudioTrack,
+    AudioFrame,
+    TrackPublishOptions,
+  } = rtc;
 
   // Mint a join token for the agent participant. The identity MUST be unique per
   // run: LiveKit kicks the older participant when a new one joins with the same
@@ -96,14 +106,13 @@ export async function runLiveKitCall(opts: LiveKitCallOptions): Promise<void> {
     },
   };
 
-  const created = await opts.internal.createCall({
-    agentId: opts.agentId,
-    toE164: opts.toE164,
-    fromE164: opts.fromE164,
-    direction: "INBOUND",
-  });
-
   const transport = new LiveKitTransport(io, { sttSampleRate: STT_RATE });
+  const created = await createCallOrRefuse(opts, transport);
+  if (!created) {
+    await room.disconnect().catch(() => undefined);
+    return;
+  }
+
   const session = new CallSession({
     callId: created.callId,
     organizationId: created.organizationId,
@@ -121,5 +130,37 @@ export async function runLiveKitCall(opts: LiveKitCallOptions): Promise<void> {
   } finally {
     await room.disconnect().catch(() => undefined);
     log(`livekit: call ${created.callId} ended`);
+  }
+}
+
+/**
+ * Create the Call; when the org's monthly minute quota is used up (402
+ * `quota_exceeded`), speak the polite refusal to the caller and return null so
+ * the runner hangs up instead of failing silently.
+ */
+export async function createCallOrRefuse(
+  opts: Pick<
+    LiveKitCallOptions,
+    "agentId" | "toE164" | "fromE164" | "internal" | "providers" | "logger"
+  >,
+  transport: AudioTransport,
+): Promise<Awaited<ReturnType<VoiceInternalClient["createCall"]>> | null> {
+  try {
+    return await opts.internal.createCall({
+      agentId: opts.agentId,
+      toE164: opts.toE164,
+      fromE164: opts.fromE164,
+      direction: "INBOUND",
+    });
+  } catch (error) {
+    if (!isQuotaExceededError(error)) throw error;
+    opts.logger?.("livekit: call refused — call-minute quota exceeded");
+    await playQuotaExceeded(
+      transport,
+      opts.providers.tts,
+      languageFromPhone(opts.fromE164),
+      opts.logger,
+    );
+    return null;
   }
 }

@@ -1,5 +1,5 @@
 /**
- * Shared Prettier configuration for the OvozAI monorepo.
+ * Shared Prettier configuration for the SpeechAI monorepo.
  * Referenced via the root package.json `"prettier": "@ovozai/config/prettier"`.
  * @type {import("prettier").Config}
  */

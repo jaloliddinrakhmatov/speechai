@@ -17,7 +17,7 @@ const sora = Sora({
 });
 
 export const metadata: Metadata = {
-  title: "OvozAI — AI Voice Receptionist for Uzbekistan",
+  title: "SpeechAI — AI Voice Receptionist for Uzbekistan",
   description:
     "AI voice agents that answer your calls in Uzbek, Russian, and English — booking appointments, answering from your knowledge base, and transferring to a human when it matters.",
 };

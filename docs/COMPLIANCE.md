@@ -1,9 +1,9 @@
-# OvozAI — Hardening & Compliance (Phase 7)
+# SpeechAI — Hardening & Compliance (Phase 7)
 
 > **Status:** Phase 7 · **Last updated:** 2026-10-22
 >
 > This document consolidates the security, privacy, and operational-hardening
-> controls for OvozAI, and — in the honest spirit of the roadmap — marks clearly
+> controls for SpeechAI, and — in the honest spirit of the roadmap — marks clearly
 > which controls are **implemented and verified in this repository** versus which
 > are **deployment / infrastructure / external-auditor boundaries** that cannot be
 > exercised in a local build. It is the Phase-7 companion to

@@ -1,6 +1,6 @@
-# OvozAI — API Reference & Conventions
+# SpeechAI — API Reference & Conventions
 
-> The HTTP contract for the OvozAI platform API (`apps/api`, NestJS 12 modular
+> The HTTP contract for the SpeechAI platform API (`apps/api`, NestJS 12 modular
 > monolith).
 >
 > **Status:** Conventions and target surface. Only the health endpoints exist in
@@ -161,6 +161,7 @@ Example auth error:
 | `unprocessable_entity` | 422 | Semantically invalid despite well-formed JSON. |
 | `validation_failed` | 422 | Schema (zod) validation failed; see `errors[]`. |
 | `rate_limited` | 429 | Rate limit exceeded; see `Retry-After`. |
+| `quota_exceeded` | 402 | A plan quota is used up (e.g. the free plan's monthly call minutes); new calls / test sessions are refused until it resets or the plan is upgraded. |
 | `payload_too_large` | 413 | Body exceeds the configured limit. |
 | `unsupported_media_type` | 415 | `Content-Type` not `application/json`. |
 | `dependency_unavailable` | 503 | A required dependency (DB/Redis) is down. |
@@ -449,10 +450,24 @@ problem+json, by design, to stay compatible with standard health tooling.
 | Method & Path | Purpose | Required role |
 | --- | --- | --- |
 | `GET /calls` | List calls (filter by status/direction/date/agent). | VIEWER |
-| `GET /calls/:id` | Get a call with its metadata. | VIEWER |
+| `GET /calls/:id` | Get a call with its metadata + full `analysis` (post-call AI analysis, or null). | VIEWER |
 | `GET /calls/:id/events` | List lifecycle events. | VIEWER |
 | `GET /calls/:id/transcript` | Get the transcript + turns. | VIEWER |
 | `GET /calls/:id/recording` | Signed URL to the recording (audited). | ADMIN |
+| `POST /calls/:id/analysis` | Re-run the post-call AI analysis → `202 { queued: true, analysis }` (status `PENDING`). | MEMBER |
+
+**Post-call AI analysis.** When the internal channel reports a terminal call status
+(`COMPLETED`, `TRANSFERRED`, `FAILED`, …) the API creates a `PENDING` `CallAnalysis` and
+enqueues the `call-analysis` BullMQ queue (`jobId = callId`, 5 s delay); the jobs-worker
+analyses the transcript (Claude `claude-opus-5-5` via the official SDK with structured outputs,
+or the local heuristic when no `ANTHROPIC_API_KEY`) and stores `summary` (call language),
+`sentiment` (`POSITIVE|NEUTRAL|NEGATIVE`), `intent` (`BOOKING|PRICE_INQUIRY|INFO|RESCHEDULE|
+CANCEL|COMPLAINT|OTHER`), `outcome` (`BOOKED|RESCHEDULED|CANCELED|ANSWERED|TRANSFERRED|UNRESOLVED|
+ABANDONED`; booking/transfer outcomes come from server records, not the model), `qualityScore`
+(0–100), `customerName`, `followUpNeeded`/`followUpNote`, `model`, `status`
+(`PENDING|DONE|FAILED`) and `error`. List items (`GET /calls`) carry the headline fields
+`analysisStatus`, `outcome`, `sentiment`, `qualityScore` (null until analysed). Calls with no
+caller speech are `ABANDONED` without an LLM call (`model: "rules"`).
 
 ### 11.10 Phone numbers (`/phone-numbers`)
 
@@ -471,6 +486,19 @@ problem+json, by design, to stay compatible with standard health tooling.
 | `GET /billing/subscription` | Current subscription + status. | ADMIN |
 | `POST /billing/subscription` | Subscribe / change plan. | OWNER |
 | `GET /billing/usage` | Metered usage for the current period. | ADMIN |
+| `GET /billing/quota` | Monthly call-minute quota: `{ planCode, limitMinutes (null = unlimited), usedMinutes, remainingMinutes, exceeded, periodStart, resetsAt, timezone }`. The month runs in the org timezone; a plan opts into a hard cap with `limits.callMinutesQuota` (free = 60). When exceeded, `POST /agents/:id/test-session` and internal `POST /internal/v1/calls` return `402 quota_exceeded`. | VIEWER |
+
+### 11.11a Reports (`/reports`)
+
+| Method & Path | Purpose | Required role |
+| --- | --- | --- |
+| `GET /reports/overview?from=&to=` | Analytics for a period: KPIs with deltas vs the previous equal period (calls, answer rate, avg duration, bookings + conversion, transfers, avg quality, negative-sentiment share, follow-ups), a daily series, outcome/intent/sentiment/language (+ channel when present) distributions, a 7×24 weekday×hour heatmap and the latest follow-ups. `from`/`to` are org-local `YYYY-MM-DD` dates (`to` inclusive) or ISO instants; default = last 30 days; max 366 days (else `422`). Buckets use the org timezone (first agent `config.booking.timezone`, else Asia/Tashkent). | VIEWER |
+
+### 11.11b Public (`/public`, unauthenticated)
+
+| Method & Path | Purpose | Required role |
+| --- | --- | --- |
+| `GET /public/stats` | Platform-wide, aggregate-only totals for the landing page: `{ callsHandled, minutesTalked, appointmentsBooked, languagesServed, generatedAt }`. Cached in memory for 10 min per instance; rate-limited per IP (60/min, `PUBLIC_RATE_LIMIT_MAX` / `_WINDOW_SECONDS`). | none |
 
 ### 11.12 Integrations (`/integrations`)
 
@@ -479,6 +507,41 @@ problem+json, by design, to stay compatible with standard health tooling.
 | `GET /integrations` | List configured integrations. | ADMIN |
 | `POST /integrations` | Connect an integration (calendar/crm/…). | ADMIN |
 | `DELETE /integrations/:id` | Disconnect an integration. | ADMIN |
+
+### 11.12a Notifications & Telegram (`/notifications`)
+
+| Method & Path | Purpose | Required role |
+| --- | --- | --- |
+| `GET /notifications` | Notification log (IN_APP / EMAIL / SMS / TELEGRAM), newest first. | VIEWER |
+| `GET /notifications/telegram` | `{ configured, botUsername, connected, chat, pendingLinkExpiresAt, settings }`. | VIEWER |
+| `POST /notifications/telegram/link` | One-time code (15 min; only its SHA-256 is stored) + `deepLink` (`t.me/<bot>?start=<code>`) + `groupDeepLink` (`?startgroup=`). `409` if the server has no bot. | ADMIN |
+| `POST /notifications/telegram/verify` | Polls Bot API `getUpdates` for `/start <code>` (also `/start@Bot <code>` in groups), stores the chat, sends an Uzbek confirmation, acknowledges updates (`offset = last update_id + 1`). → `{ connected, reason: null\|"not_found"\|"expired"\|"no_pending_link", status }`. | ADMIN |
+| `PATCH /notifications/telegram` | Toggles `{ notifyAppointments?, notifyTransfers?, notifyCallAlerts? }` (default all true). | ADMIN |
+| `POST /notifications/telegram/test` | Send a test message → `{ delivered }`. `409` if not connected. | ADMIN |
+| `DELETE /notifications/telegram` | Disconnect (204). | ADMIN |
+
+Telegram messages (Uzbek Latin, HTML parse mode, values escaped, times in the agent's booking
+timezone — default `Asia/Tashkent` — with a dashboard link built from `APP_WEB_URL`) are sent
+best-effort for: appointment booked / rescheduled / cancelled (dashboard and AI-agent paths, via
+`NotificationsService.dispatch`), call transferred to a human, and — from the jobs-worker after
+analysis — a call with `NEGATIVE` sentiment, `qualityScore < 50`, or a needed follow-up
+(`call.alert`). Each send is logged as a `Notification` row with `channel: TELEGRAM` and
+`SENT`/`FAILED`.
+
+### 11.12b Telegram AI receptionist (`/telegram-bots`)
+
+A business connects its **own** Telegram bot (BotFather token); the bound agent answers customers
+there (text + voice). Setup guide: [docs/TELEGRAM.md](./TELEGRAM.md).
+
+| Method & Path | Purpose | Required role |
+| --- | --- | --- |
+| `GET /telegram-bots` | Connected bots (`TelegramBotDto`: `@username`, agent, `enabled`, `mode` WEBHOOK\|POLLING, `voiceReplies`, `greeting`, `lastMessageAt`, `lastError`). The token is never returned. | VIEWER |
+| `POST /telegram-bots` | Connect `{ token, agentId, greeting?, voiceReplies? }`: validated with `getMe`; `422` for an invalid token, the platform notification bot, an unknown agent or (production) a missing `SECRETS_ENCRYPTION_KEY`; `409` if that bot is already connected. Sets the webhook (when `PUBLIC_API_URL` is set) or starts polling. | ADMIN |
+| `PATCH /telegram-bots/:id` | `{ agentId?, enabled?, greeting? (null/"" clears), voiceReplies? }`. Re-enabling skips the backlog. | ADMIN |
+| `DELETE /telegram-bots/:id` | Disconnect: stop polling, delete the webhook, remove the bot (204). Past conversations stay in Calls. | ADMIN |
+| `POST /telegram-bots/:id/webhook` | **Public** Telegram webhook. `401` unless `X-Telegram-Bot-Api-Secret-Token` matches; `200` after enqueueing (`503` if the queue is down so Telegram retries). | none |
+
+Conversations appear in `GET /calls` with `channel: "TELEGRAM"`.
 
 ### 11.13 Webhooks (`/webhooks`)
 
@@ -515,6 +578,10 @@ Representative internal endpoints:
 | `POST /internal/v1/calls/:id/transcript` | Upsert the `Transcript` / append `TranscriptTurn`s. |
 | `PATCH /internal/v1/calls/:id` | Update call status, timing, duration, recording key, cost. |
 | `POST /internal/v1/calls/:id/usage` | Report `UsageRecord`s (STT seconds, TTS chars, LLM tokens). |
+| `POST /internal/v1/telegram/bots/:id/runtime` | Telegram receptionist: bot config + decrypted token for the worker. |
+| `POST /internal/v1/telegram/conversations` | Open or resume the chat's conversation (`Call` with `channel = TELEGRAM`); `402 quota_exceeded` for a new one past the quota. |
+| `POST /internal/v1/telegram/conversations/:id/contact` | Store the customer's verified phone (shared Telegram contact). |
+| `POST /internal/v1/telegram/sweep` | Close conversations idle past the window (worker died). |
 
 Example (service-to-service, signed):
 
@@ -523,7 +590,7 @@ POST /internal/v1/calls/01JAX8Z.../events HTTP/1.1
 Host: api.internal.ovozai
 Content-Type: application/json
 X-Service-Token: svc_voice_worker_...
-OvozAI-Signature: t=1792963800,v1=5f1e...c9
+SpeechAI-Signature: t=1792963800,v1=5f1e...c9
 X-Request-Id: req_01JAX8ZC3D5F7H9K1M3P5R7T9V
 
 { "type": "answered", "payload": { "answeredAt": "2026-10-21T09:30:04Z" }, "occurredAt": "2026-10-21T09:30:04Z" }
@@ -537,7 +604,7 @@ The platform delivers signed event notifications to tenant-registered
 `WebhookEndpoint`s (DATABASE.md → `WebhookEndpoint` / `WebhookDelivery`).
 
 - Each delivery is **signed with HMAC-SHA256** using the endpoint's `secret`.
-- The signature is carried in the **`OvozAI-Signature`** header as
+- The signature is carried in the **`SpeechAI-Signature`** header as
   `t=<unix-ts>,v1=<hex-hmac>`, computed over `"<t>.<raw-body>"`. Receivers
   recompute and compare in constant time, and reject stale timestamps to prevent
   replay.
@@ -552,8 +619,8 @@ Example delivered request:
 POST /hooks/ovozai HTTP/1.1
 Host: customer.example.uz
 Content-Type: application/json
-OvozAI-Signature: t=1792963905,v1=9b2c4e6a8d0f...c1
-OvozAI-Event: call.completed
+SpeechAI-Signature: t=1792963905,v1=9b2c4e6a8d0f...c1
+SpeechAI-Event: call.completed
 X-Request-Id: req_01JAX8ZD4E6G8J0L2N4Q6S8U0W
 
 {

@@ -1,6 +1,6 @@
-# OvozAI — Voice Pipeline
+# SpeechAI — Voice Pipeline
 
-> Real-time voice architecture for the OvozAI AI Voice Receptionist.
+> Real-time voice architecture for the SpeechAI AI Voice Receptionist.
 > How a phone call becomes a conversation, turn by turn, under a ~1.5s latency budget.
 
 **Audience:** engineers working on `apps/voice-worker`, `packages/integrations`, and `apps/api`.
@@ -18,7 +18,7 @@
 
 ## 1. Overview
 
-OvozAI answers inbound phone calls with an AI voice agent that speaks Uzbek, Russian, and
+SpeechAI answers inbound phone calls with an AI voice agent that speaks Uzbek, Russian, and
 English, answers from a tenant knowledge base, books appointments, and transfers to a human
 when needed. The system is split into two planes that are intentionally kept apart:
 

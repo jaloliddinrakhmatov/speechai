@@ -1,4 +1,4 @@
-# OvozAI — Deployment Guide
+# SpeechAI — Deployment Guide
 
 > **Status:** 2026-10-22 · Companion to [`PRODUCTION_READINESS.md`](./PRODUCTION_READINESS.md).
 > **Honest note:** the repo has **no Dockerfiles, CI, or IaC today** (dev runs via `pnpm dev` +

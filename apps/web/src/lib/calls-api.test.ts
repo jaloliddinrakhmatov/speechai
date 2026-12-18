@@ -5,6 +5,7 @@ import {
   getCallTranscript,
   listCallEvents,
   listCalls,
+  rerunCallAnalysis,
 } from "./calls-api";
 import { clearTokens, setTokens } from "./token-store";
 
@@ -217,9 +218,7 @@ describe("getCallTranscript", () => {
 
 describe("getCallRecording — ADMIN-gated", () => {
   it("parses the recording envelope (null url in Phase 4)", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(makeResponse(200, { url: null, expiresAt: null }));
+    const fetchMock = vi.fn().mockResolvedValue(makeResponse(200, { url: null, expiresAt: null }));
     vi.stubGlobal("fetch", fetchMock);
 
     const result = await getCallRecording(CALL.id);
@@ -228,5 +227,62 @@ describe("getCallRecording — ADMIN-gated", () => {
     expect(result.expiresAt).toBeNull();
     const [call] = lastCalls(fetchMock);
     expect(call?.url).toContain(`/api/v1/calls/${CALL.id}/recording`);
+  });
+});
+
+describe("call analysis", () => {
+  it("parses analysis headline fields on list items", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        makeResponse(200, {
+          data: [
+            {
+              ...CALL,
+              analysisStatus: "DONE",
+              outcome: "BOOKED",
+              sentiment: "POSITIVE",
+              qualityScore: 88,
+            },
+          ],
+          pageInfo: { nextCursor: null, hasNextPage: false },
+        }),
+      ),
+    );
+    const result = await listCalls();
+    expect(result.data[0]).toMatchObject({
+      outcome: "BOOKED",
+      sentiment: "POSITIVE",
+      qualityScore: 88,
+    });
+  });
+
+  it("POSTs a re-run and parses the queued analysis", async () => {
+    const analysis = {
+      id: "77777777-7777-4777-8777-777777777777",
+      callId: CALL.id,
+      status: "PENDING",
+      summary: null,
+      sentiment: null,
+      intent: null,
+      outcome: null,
+      qualityScore: null,
+      customerName: null,
+      followUpNeeded: false,
+      followUpNote: null,
+      model: null,
+      error: null,
+      analyzedAt: null,
+      createdAt: "2026-10-22T00:00:00.000Z",
+      updatedAt: "2026-10-22T00:00:00.000Z",
+    };
+    const fetchMock = vi.fn().mockResolvedValue(makeResponse(202, { queued: true, analysis }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await rerunCallAnalysis(CALL.id);
+    expect(res.analysis.status).toBe("PENDING");
+    const [call] = lastCalls(fetchMock);
+    expect(call?.url).toContain(`/api/v1/calls/${CALL.id}/analysis`);
+    expect(call?.init.method).toBe("POST");
   });
 });

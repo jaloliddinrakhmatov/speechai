@@ -2,7 +2,7 @@
   "name": "ovozai",
   "version": "0.1.0",
   "private": true,
-  "description": "OvozAI — AI-powered Voice Receptionist SaaS for businesses in Uzbekistan",
+  "description": "SpeechAI — AI-powered Voice Receptionist SaaS for businesses in Uzbekistan",
   "packageManager": "pnpm@12.14.0",
   "engines": {
     "node": ">=20.9.0",

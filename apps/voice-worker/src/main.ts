@@ -1,5 +1,5 @@
 /**
- * OvozAI voice-worker — process bootstrap.
+ * SpeechAI voice-worker — process bootstrap.
  *
  * Phase 4 ships the full real STT→LLM→TTS orchestration (see `./call-session`),
  * the provider adapters (`@ovozai/integrations`), and the authenticated internal
@@ -15,6 +15,8 @@ import { InternalApiClient } from "./internal-client";
 import { CallSession } from "./call-session";
 import { SimulatedTransport, type SimulatedCallerUtterance } from "./transport";
 import { startVoiceGateway } from "./gateway";
+import { TelegramConversationManager } from "./telegram/conversation-manager";
+import { startTelegramConsumer } from "./telegram/consumer";
 
 loadVoiceWorkerEnv();
 const config = loadVoiceWorkerConfig();
@@ -34,7 +36,9 @@ const providers = createVoiceProviders({
   ttsBaseUrl: config.ttsBaseUrl,
   sttModel: config.sttModel,
   llmModel: config.llmModel,
+  llmEffort: config.llmEffort,
   ttsModel: config.ttsModel,
+  ttsVoiceId: config.ttsVoiceId,
 });
 const storage = createStorageProvider({
   provider: process.env.STORAGE_PROVIDER === "s3" ? "s3" : "local",
@@ -80,12 +84,16 @@ async function runDevCall(agentId: string, mode: string): Promise<void> {
     logger: (message) => console.warn("[voice-worker]", message),
   });
   await session.run();
-  console.info("[voice-worker] dev call %s complete (state=%s)", created.callId, session.currentState);
+  console.info(
+    "[voice-worker] dev call %s complete (state=%s)",
+    created.callId,
+    session.currentState,
+  );
 }
 
 async function main(): Promise<void> {
   console.info("────────────────────────────────────────────────────────");
-  console.info(" OvozAI voice-worker started");
+  console.info(" SpeechAI voice-worker started");
   console.info(
     " providers: stt=%s llm=%s tts=%s | api: %s",
     config.sttProvider ?? config.voiceProvider,
@@ -98,7 +106,11 @@ async function main(): Promise<void> {
   const devAgentId = process.env.VOICE_DEV_CALL_AGENT_ID;
   if (devAgentId) {
     const mode = process.env.VOICE_DEV_CALL_MODE ?? "qa";
-    console.info("[voice-worker] running simulated dev call (mode=%s) for agent %s", mode, devAgentId);
+    console.info(
+      "[voice-worker] running simulated dev call (mode=%s) for agent %s",
+      mode,
+      devAgentId,
+    );
     await runDevCall(devAgentId, mode);
     process.exit(0);
   }
@@ -106,14 +118,14 @@ async function main(): Promise<void> {
   // Browser "Test Agent" gateway: serve real WebSocket voice sessions. This keeps
   // the process alive. (A one-shot VOICE_DEV_CALL_AGENT_ID run above exits before
   // reaching here; LiveKit SIP media is still a documented, unwired boundary.)
-  // When TTS is a real provider (NeuronAI/OpenAI), the server supplies audio for
+  // When TTS is a real provider (NeuronAI/ElevenLabs/OpenAI), the server supplies audio for
   // the browser to play; otherwise the browser speaks the text itself.
   const ttsKind = config.ttsProvider ?? config.voiceProvider;
-  const serverAudio = ttsKind === "neuronai" || ttsKind === "openai";
-  // Server-side STT is the OpenAI-compatible transcription path (e.g. Groq Whisper)
-  // or NeuronAI's native Uzbek STT — both transcribe on the server.
+  const serverAudio = ttsKind !== "local";
+  // Server-side STT is the OpenAI-compatible transcription path (e.g. Groq Whisper),
+  // NeuronAI's native Uzbek STT, or ElevenLabs Scribe — all transcribe on the server.
   const sttKind = config.sttProvider ?? config.voiceProvider;
-  const sttServer = sttKind === "openai" || sttKind === "neuronai";
+  const sttServer = sttKind !== "local";
   const gateway = startVoiceGateway({
     port: config.wsPort,
     hmacSecret: config.hmacSecret,
@@ -161,13 +173,44 @@ async function main(): Promise<void> {
     );
   }
 
+  // Telegram AI receptionist: run org bots' chats through the same CallSession.
+  // Updates arrive on the API's `telegram-update` queue (webhook or polling).
+  const telegramConsumer = config.telegram.enabled
+    ? startTelegramConsumer({
+        redisUrl: config.telegram.redisUrl as string,
+        concurrency: config.telegram.concurrency,
+        sweepIntervalMs: 5 * 60_000,
+        logger: (message) => console.warn("[voice-worker]", message),
+        manager: new TelegramConversationManager({
+          internal,
+          providers,
+          llmModel: config.llmModel,
+          idleMinutes: config.telegram.idleMinutes,
+          maxTurnsPerConversation: config.maxTurnsPerCall,
+          botApiBaseUrl: config.telegram.botApiBaseUrl,
+          logger: (message) => console.warn("[voice-worker]", message),
+        }),
+      })
+    : null;
+  console.info(
+    "[voice-worker] Telegram receptionist: %s",
+    telegramConsumer
+      ? `consuming (idle ${config.telegram.idleMinutes} min)`
+      : "off (set REDIS_URL to enable)",
+  );
+
   let shuttingDown = false;
   const shutdown = (signal: NodeJS.Signals): void => {
     if (shuttingDown) return;
     shuttingDown = true;
     console.info("[voice-worker] received %s — shutting down", signal);
     gateway.close();
-    process.exit(0);
+    // Let in-flight Telegram replies finish (bounded). Open chats are NOT ended:
+    // the next message resumes them from the persisted transcript.
+    const closing = telegramConsumer?.close() ?? Promise.resolve();
+    void Promise.race([closing, new Promise((r) => setTimeout(r, 10_000))]).finally(() =>
+      process.exit(0),
+    );
   };
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);

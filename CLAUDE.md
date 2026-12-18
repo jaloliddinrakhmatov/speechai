@@ -1,10 +1,10 @@
 # CLAUDE.md
 
-Guidance for Claude Code (claude.com/claude-code) working in the **OvozAI** monorepo.
+Guidance for Claude Code (claude.com/claude-code) working in the **SpeechAI** monorepo.
 
 ## What this is
 
-OvozAI is a multi-tenant, AI-powered Voice Receptionist SaaS for businesses in Uzbekistan:
+SpeechAI is a multi-tenant, AI-powered Voice Receptionist SaaS for businesses in Uzbekistan:
 AI voice agents answer phone calls in Uzbek/Russian/English, answer from a knowledge base,
 book appointments, and transfer to humans. Architecture: a NestJS **modular monolith**
 (`apps/api`) + a separately deployable **real-time voice worker** (`apps/voice-worker`) +
@@ -117,8 +117,8 @@ pnpm db:migrate:deploy       # apply migrations to a running DB
   the doc `PENDING` and enqueues a BullMQ job; **`apps/jobs-worker` must be running** for it to
   become `READY` (it chunks → embeds → stores chunks; retries with backoff; terminal `FAILED`).
 - **Tenant-scoped models now include** Agent, AgentVersion, KnowledgeBase, KnowledgeDocument,
-  KnowledgeChunk, Customer, Appointment, Call, CallEvent, Transcript, TranscriptTurn, UsageRecord
-  (see `tenant.extension.ts`). Same rule: on these, use `findFirst`/`updateMany`/`deleteMany` via
+  KnowledgeChunk, Customer, Appointment, Call, CallEvent, Transcript, TranscriptTurn, UsageRecord,
+  CallAnalysis, TelegramConnection (see `tenant.extension.ts`). Same rule: on these, use `findFirst`/`updateMany`/`deleteMany` via
   `prisma.tenant`, never `findUnique`/`update`/`delete`. Workers and the internal channel run
   outside any request, so they use the **unscoped base client with an explicit `organizationId`**.
 - **Voice MVP (Phase 4).** `apps/voice-worker` runs the STT→LLM→TTS loop (`CallSession`) behind
@@ -183,7 +183,11 @@ pnpm db:migrate:deploy       # apply migrations to a running DB
   (MediaRecorder → webm/opus) instead of using browser Web Speech. **Free real STT via Groq
   Whisper** (same key as the LLM): `VOICE_STT_PROVIDER=openai` + `VOICE_STT_BASE_URL=
   https://api.groq.com/openai/v1` + `VOICE_STT_MODEL=whisper-large-v3`. **Free real path (wired +
-  live-verified):** real **LLM via Groq** (`VOICE_LLM_PROVIDER=openai` +
+  live-verified):** **Claude as the agent LLM** (`VOICE_LLM_PROVIDER=anthropic`, `VOICE_LLM_MODEL=claude-haiku-5-5`,
+  key = `ANTHROPIC_API_KEY`; `providers-anthropic.ts`: streaming + tools, thinking disabled + effort low, no
+  temperature/prefill — both 400 on Haiku 5.5; top-level `cache_control`) is now the default in local `.env`;
+  Groq's free tier (~7k input tokens/min) caused 429s in chats (the OpenAI-compatible provider now retries
+  429/5xx, and a Telegram chat survives a failed turn instead of ending). Previously: real **LLM via Groq** (`VOICE_LLM_PROVIDER=openai` +
   `VOICE_PROVIDER_BASE_URL=api.groq.com/openai/v1` + `VOICE_LLM_MODEL=qwen/qwen3.8-27b`; Groq
   `gpt-oss-*` return empty content — use Qwen) + the browser's **Web Speech API** for free STT/TTS
   (the Test page `🎤 Speak` + speaks replies). `CallSession` detects the caller's language per turn
@@ -194,7 +198,9 @@ pnpm db:migrate:deploy       # apply migrations to a running DB
   models. **NeuronAI native Uzbek voice is wired**: `providers-neuronai.ts` (`VOICE_TTS_PROVIDER=neuronai`,
   `POST /tts/synthesize` → WAV, voice `kamron`), the worker streams the WAV and the gateway sends it as
   `agent_audio` (flag `serverAudio`) for the browser to play instead of its own TTS; captions come from
-  the session's `onTranscript`. NeuronAI's LLM is OpenAI-compatible too (`gemma-4-26b-a4b`). LiveKit
+  the session's `onTranscript`. **ElevenLabs** is wired the same way (`providers-elevenlabs.ts`,
+  `VOICE_STT/TTS_PROVIDER=elevenlabs`; TTS needs `VOICE_TTS_VOICE_ID`, model defaults to `eleven_v4_turbo` —
+  live-verified to accept `language_code: uz` (`eleven_v3*` reject it with 400; the provider then retries without it); STT is Scribe `scribe_v2`); unit-tested. NeuronAI's LLM is OpenAI-compatible too (`gemma-4-26b-a4b`). LiveKit
   (SIP/telephony) stays the separate, unwired boundary. How-to: `docs/VOICE_TESTING.md`.
 - **Booking robustness + concision (post-Phase-7).** The agent's appointment tools enforce a
   per-agent **booking policy** read from `agent.config.booking` — `{ timezone, slotMinutes,
@@ -210,6 +216,69 @@ pnpm db:migrate:deploy       # apply migrations to a running DB
   (`call-session.ts` `TOOL_SCHEMAS`). `CallSession` also appends a `STYLE_DIRECTIVE` to the system
   prompt and caps `maxTokens` so replies stay 1–2 sentences (snappier + cheaper TTS). Live-verified:
   `scratchpad/phase-voice/booking-smoke.mjs` (25 checks via the real internal channel + Postgres).
+- **Post-call AI analysis (post-Phase-7).** `CallAnalysis` (tenant-scoped, 1:1 with Call, cascades)
+  is created `PENDING` by `CallAnalysisService.trigger` when the internal `updateCall` reports a
+  terminal status, and enqueued on the `call-analysis` BullMQ queue (`jobId = callId`, 5 s delay;
+  `POST /calls/:id/analysis` re-runs with `force`). `apps/jobs-worker` (`call-analysis-processor.ts`)
+  must be running; it skips DONE unless forced, marks calls with no caller speech `ABANDONED`
+  without an LLM, and treats server records as ground truth for the outcome — the internal booking
+  tools now append `appointment.booked|rescheduled|canceled` CallEvents (plus `call.transferred`
+  and `appointments.callId`). Analyzer: `CALL_ANALYSIS_PROVIDER=anthropic|local` (default anthropic
+  iff `ANTHROPIC_API_KEY`), `CALL_ANALYSIS_MODEL` (default `claude-opus-5-5`). The Anthropic adapter
+  uses the official `@anthropic-ai/sdk` (`client.beta.messages.create`, structured outputs via
+  `betaZodOutputFormat(callAnalysisResultSchema)`, `output_config.effort: "low"`, NO `thinking`
+  field / prefill / forced `tool_choice` — all 400 on Opus 5.5; server-side refusal fallback
+  `fallbacks: "default"` + beta `server-side-fallback-2026-07-01`); `stop_reason` refusal/max_tokens,
+  schema-invalid output and 4xx are terminal (`CallAnalysisRejectedError` → FAILED, no retry),
+  429/5xx rethrow for BullMQ backoff. The retention sweep and erasure delete analyses with transcripts.
+- **Telegram notifications (post-Phase-7).** One platform bot (`TELEGRAM_BOT_TOKEN` +
+  `TELEGRAM_BOT_USERNAME`; unset → "not configured", nothing sent). Per-org `TelegramConnection`
+  (tenant-scoped, unique per org; stores only the SHA-256 of the one-time link code). Linking is
+  webhook-free: `POST /notifications/telegram/link` → `t.me/<bot>?start=<code>`; `…/verify` polls
+  `getUpdates`, links EVERY org whose pending code appears (the update stream is shared by all orgs),
+  then acknowledges with `offset = max update_id + 1` — getUpdates 409s if a webhook is set on the
+  bot. `NotificationsService.dispatch` fans out to `TelegramService.notifyEvent` for
+  `appointment.created|rescheduled|canceled` and `call.transferred` (toggles per org); the
+  jobs-worker sends `call.alert` after analysis (NEGATIVE / quality < 50 / follow-up). Both log a
+  `Notification` row with `channel: TELEGRAM`. Bot client + Uzbek templates live in
+  `@ovozai/integrations` `telegram.ts` (always `escapeTelegramHtml` dynamic values).
+- **Reports, free-tier quota, public stats, Uzbek Cyrillic (post-Phase-7).** `GET /reports/overview`
+  (`apps/api/src/reports/`) aggregates in SQL via `$queryRaw` — raw SQL bypasses the tenant extension,
+  so every query filters `organization_id` explicitly and runs inside `runWithOrgScope`; local-time
+  bucketing is `(started_at AT TIME ZONE 'UTC') AT TIME ZONE <tz>` (columns are UTC `timestamp(3)`;
+  pass instants as ISO strings cast `::timestamptz`, never rely on the session TimeZone). There is no
+  org timezone column: `common/org-timezone.ts` `resolveOrgTimezone` = first agent's
+  `config.booking.timezone`, else Asia/Tashkent. The `channel` distribution is probed at runtime
+  (`information_schema`), so reports work with or without `calls.channel`. **Quota**: a plan opts
+  into a HARD monthly cap with `Plan.limits.callMinutesQuota` (seeded free = 60; paid plans have none
+  → unlimited; `includedMinutes` is NOT a cap). `PlanLimitsService.assertWithinCallQuota` sums
+  `CALL_MINUTES` UsageRecords in the org-local month and throws `402 quota_exceeded`; it gates
+  `POST /agents/:id/test-session` and internal `createCall` (injected `@Optional()` so positional
+  unit-test construction still works). Minutes are only reported at call end, so one in-progress call
+  can overshoot. Voice channels should speak `QUOTA_EXCEEDED_SPOKEN_MESSAGE[lang]` (contracts) on that
+  402. `GET /public/stats` is `@Public()`, aggregate-only (base client), in-memory cached 10 min,
+  per-IP rate-limited; the landing page fetches it server-side (ISR 10 min) and only renders the strip
+  above `PUBLIC_STATS_MIN_CALLS`. `uzLatinToCyrillic` / `toUzScript` live in `@ovozai/contracts`
+  (`uz-script.ts`); the call-detail Latin/Кирилл toggle only converts `UZ` turns/summaries and is
+  persisted per user in localStorage.
+- **Telegram AI receptionist (post-Phase-7).** Distinct from the platform *notification* bot: each
+  org connects its OWN bots (`TelegramBot`, tenant-scoped + RLS; token AES-256-GCM via
+  `common/secret-box.ts` keyed by `SECRETS_ENCRYPTION_KEY`, AAD = org; the platform
+  `TELEGRAM_BOT_TOKEN` is rejected). Ingress is the **API** (`apps/api/src/telegram-bots/`): webhook
+  when `PUBLIC_API_URL` is set (public `POST /api/v1/telegram-bots/:id/webhook`, header
+  `X-Telegram-Bot-Api-Secret-Token` checked in constant time against a stored SHA-256), else a
+  per-bot long-poller (offset persisted as `lastUpdateId`; off under `NODE_ENV=test` /
+  `TELEGRAM_BOTS_POLLING=off`). Both only enqueue BullMQ `telegram-update` (jobId
+  `tg-<botId>-<update_id>` = dedup); the **voice-worker** consumes it (needs `REDIS_URL`) and runs the
+  real `CallSession` in **chat mode** (`deps.chat`: no consent/CALL_MINUTES, real-time offsets,
+  `gateTool`) over `TelegramChatTransport`. One chat = one `Call` (`channel = TELEGRAM`,
+  `externalRef = tg:<botId>:<chatId>`), ended after `TELEGRAM_IDLE_TIMEOUT_MIN` through the normal
+  `PATCH /internal/v1/calls/:id` (→ analysis). Restart-safe: `/internal/v1/telegram/conversations`
+  resumes an open Call (replays ≤40 turns) or closes a stale one; a 5-min sweep closes orphans.
+  Booking tools are gated until the customer shares their OWN contact (`contact.user_id ===
+  from.id`). New conversations obey the free-tier quota (402 → the worker replies
+  `QUOTA_EXCEEDED_SPOKEN_MESSAGE`; the browser gateway and LiveKit speak it too). Owner guide:
+  `docs/TELEGRAM.md`.
 
 ## Verifying a change
 

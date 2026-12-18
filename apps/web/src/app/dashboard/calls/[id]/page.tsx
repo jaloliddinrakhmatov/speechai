@@ -5,12 +5,16 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
   roleSatisfies,
+  toUzScript,
   type AppointmentDto,
+  type CallAnalysisDto,
   type CallDto,
   type CallEventDto,
   type RecordingUrlResponse,
   type TranscriptDto,
   type TranscriptRole,
+  type Language,
+  type UzScript,
 } from "@ovozai/contracts";
 import {
   Alert,
@@ -23,11 +27,25 @@ import {
   CardTitle,
 } from "@ovozai/ui";
 import { useAuth } from "@/lib/auth-context";
-import { getCall, getCallRecording, getCallTranscript, listCallEvents } from "@/lib/calls-api";
+import { useUzScript } from "@/lib/uz-script";
+import {
+  getCall,
+  getCallRecording,
+  getCallTranscript,
+  listCallEvents,
+  rerunCallAnalysis,
+} from "@/lib/calls-api";
 import { listAppointments } from "@/lib/appointments-api";
 import { describeError } from "@/lib/form";
 import { formatDateTime, formatDuration } from "@/lib/datetime";
 import { CallStatusBadge } from "@/components/call-status-badge";
+import { ChannelBadge, callTitle } from "@/components/channel-badge";
+import {
+  INTENT_LABEL,
+  OutcomeBadge,
+  QualityScore,
+  SentimentBadge,
+} from "@/components/call-analysis-badges";
 
 const ROLE_LABEL: Record<TranscriptRole, string> = {
   CALLER: "Caller",
@@ -62,6 +80,7 @@ function CallMetadata({ call }: { call: CallDto }) {
             <CallStatusBadge status={call.status} />
           </MetaRow>
           <MetaRow label="Direction">{call.direction}</MetaRow>
+          <MetaRow label="Channel">{call.channel === "TELEGRAM" ? "Telegram" : "Voice"}</MetaRow>
           <MetaRow label="Language">{call.language}</MetaRow>
           <MetaRow label="From">{call.fromE164 ?? "—"}</MetaRow>
           <MetaRow label="To">{call.toE164 ?? "—"}</MetaRow>
@@ -102,7 +121,193 @@ function CallMetadata({ call }: { call: CallDto }) {
   );
 }
 
-function TranscriptPanel({ callId }: { callId: string }) {
+/** Latin / Кирилл switch for Uzbek text (transcript + AI summary). */
+function ScriptToggle({ script, onChange }: { script: UzScript; onChange: (s: UzScript) => void }) {
+  const option = (value: UzScript, label: string) => (
+    <button
+      type="button"
+      aria-pressed={script === value}
+      onClick={() => onChange(value)}
+      className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+        script === value ? "bg-white text-black" : "text-white/60 hover:text-white"
+      }`}
+    >
+      {label}
+    </button>
+  );
+  return (
+    <div
+      role="group"
+      aria-label="Uzbek script"
+      title="Show Uzbek text in Latin or Cyrillic script"
+      className="inline-flex items-center gap-0.5 rounded-full border border-white/10 bg-white/[0.03] p-0.5"
+    >
+      {option("latin", "Latin")}
+      {option("cyrillic", "Кирилл")}
+    </div>
+  );
+}
+
+/** Poll the call while its analysis is pending (the jobs-worker runs it async). */
+const ANALYSIS_POLL_MS = 4_000;
+const ANALYSIS_POLL_MAX = 20;
+
+function AnalysisPanel({
+  callId,
+  initial,
+  canRerun,
+  language,
+  script,
+  scriptToggle,
+}: {
+  callId: string;
+  initial: CallAnalysisDto | null;
+  canRerun: boolean;
+  /** The call's language: the summary is written in it. */
+  language: Language;
+  script: UzScript;
+  scriptToggle: ReactNode;
+}) {
+  const [analysis, setAnalysis] = useState<CallAnalysisDto | null>(initial);
+  const [rerunning, setRerunning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [polls, setPolls] = useState(0);
+
+  const pending = analysis?.status === "PENDING";
+
+  useEffect(() => {
+    if (!pending || polls >= ANALYSIS_POLL_MAX) return;
+    const timer = setTimeout(() => {
+      void getCall(callId)
+        .then((call) => setAnalysis(call.analysis ?? null))
+        .catch(() => undefined)
+        .finally(() => setPolls((n) => n + 1));
+    }, ANALYSIS_POLL_MS);
+    return () => clearTimeout(timer);
+  }, [callId, pending, polls]);
+
+  const onRerun = async () => {
+    setError(null);
+    setRerunning(true);
+    try {
+      const res = await rerunCallAnalysis(callId);
+      setAnalysis(res.analysis);
+      setPolls(0);
+    } catch (err) {
+      setError(describeError(err).message);
+    } finally {
+      setRerunning(false);
+    }
+  };
+
+  const rerunButton = canRerun ? (
+    <Button
+      variant="outline"
+      size="sm"
+      disabled={rerunning || pending}
+      onClick={() => void onRerun()}
+    >
+      {rerunning ? "Queuing…" : analysis ? "Re-run analysis" : "Analyse call"}
+    </Button>
+  ) : null;
+
+  return (
+    <Card>
+      <CardHeader>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <CardTitle>AI analysis</CardTitle>
+            <CardDescription>
+              Summary, intent, outcome and quality — generated after the call ends.
+            </CardDescription>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {language === "UZ" && analysis?.status === "DONE" ? scriptToggle : null}
+            {rerunButton}
+          </div>
+        </div>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        {error ? <Alert variant="destructive">{error}</Alert> : null}
+        {!analysis ? (
+          <p className="text-sm text-muted-foreground">
+            No analysis yet. It runs automatically when a call ends.
+          </p>
+        ) : analysis.status === "PENDING" ? (
+          <div className="flex items-center gap-3" role="status">
+            <div className="skeleton h-4 w-4 rounded-full" />
+            <p className="text-sm text-muted-foreground">
+              {polls >= ANALYSIS_POLL_MAX
+                ? "Still analysing — refresh the page in a moment."
+                : "Analysing the conversation…"}
+            </p>
+          </div>
+        ) : analysis.status === "FAILED" ? (
+          <Alert variant="destructive">
+            Analysis failed{analysis.error ? `: ${analysis.error}` : "."}
+          </Alert>
+        ) : (
+          <>
+            {analysis.summary ? (
+              <p className="rounded-xl border border-border bg-white/[0.02] px-4 py-3 text-sm leading-relaxed">
+                {toUzScript(analysis.summary, language, script)}
+              </p>
+            ) : null}
+            <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+              <MetaRow label="Outcome">
+                {analysis.outcome ? <OutcomeBadge outcome={analysis.outcome} /> : "—"}
+              </MetaRow>
+              <MetaRow label="Intent">
+                {analysis.intent ? INTENT_LABEL[analysis.intent] : "—"}
+              </MetaRow>
+              <MetaRow label="Sentiment">
+                {analysis.sentiment ? <SentimentBadge sentiment={analysis.sentiment} /> : "—"}
+              </MetaRow>
+              <MetaRow label="Quality">
+                {typeof analysis.qualityScore === "number" ? (
+                  <QualityScore score={analysis.qualityScore} />
+                ) : (
+                  "—"
+                )}
+              </MetaRow>
+              <MetaRow label="Customer">
+                {analysis.customerName ? toUzScript(analysis.customerName, language, script) : "—"}
+              </MetaRow>
+              <MetaRow label="Follow-up">
+                {analysis.followUpNeeded ? (
+                  <span className="text-amber-300">
+                    Needed
+                    {analysis.followUpNote
+                      ? ` — ${toUzScript(analysis.followUpNote, language, script)}`
+                      : ""}
+                  </span>
+                ) : (
+                  "Not needed"
+                )}
+              </MetaRow>
+              <MetaRow label="Model">
+                <span className="font-mono text-xs">{analysis.model ?? "—"}</span>
+              </MetaRow>
+              <MetaRow label="Analysed">{formatDateTime(analysis.analyzedAt)}</MetaRow>
+            </dl>
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function TranscriptPanel({
+  callId,
+  callLanguage,
+  script,
+  scriptToggle,
+}: {
+  callId: string;
+  callLanguage: Language;
+  script: UzScript;
+  scriptToggle: ReactNode;
+}) {
   const [transcript, setTranscript] = useState<TranscriptDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -127,8 +332,15 @@ function TranscriptPanel({ callId }: { callId: string }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Transcript</CardTitle>
-        <CardDescription>What was said on the call, in order.</CardDescription>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <CardTitle>Transcript</CardTitle>
+            <CardDescription>What was said on the call, in order.</CardDescription>
+          </div>
+          {callLanguage === "UZ" || transcript?.turns.some((t) => t.language === "UZ")
+            ? scriptToggle
+            : null}
+        </div>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {error ? <Alert variant="destructive">{error}</Alert> : null}
@@ -151,7 +363,9 @@ function TranscriptPanel({ callId }: { callId: string }) {
                     {formatDuration(turn.startMs / 1000)}
                   </span>
                 </div>
-                <p className="whitespace-pre-wrap text-sm">{turn.text}</p>
+                <p className="whitespace-pre-wrap text-sm">
+                  {toUzScript(turn.text, turn.language ?? callLanguage, script)}
+                </p>
               </li>
             ))}
           </ul>
@@ -348,8 +562,10 @@ function RecordingPanel({ callId, canAccess }: { callId: string; canAccess: bool
 export default function CallDetailPage() {
   const params = useParams<{ id: string }>();
   const callId = params.id;
-  const { activeRole } = useAuth();
+  const { activeRole, user } = useAuth();
+  const [script, setScript] = useUzScript(user?.id);
   const canAccessRecording = activeRole ? roleSatisfies(activeRole, "ADMIN") : false;
+  const canRerunAnalysis = activeRole ? roleSatisfies(activeRole, "MEMBER") : false;
 
   const [call, setCall] = useState<CallDto | null>(null);
   const [loading, setLoading] = useState(true);
@@ -380,8 +596,9 @@ export default function CallDetailPage() {
         </Link>
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="font-display text-[28px] font-semibold leading-tight tracking-tight text-white">
-            {call ? `${call.fromE164 ?? "Unknown"} → ${call.toE164 ?? "Unknown"}` : "Call"}
+            {call ? callTitle(call) : "Call"}
           </h1>
+          {call ? <ChannelBadge channel={call.channel} /> : null}
           {call ? <CallStatusBadge status={call.status} /> : null}
         </div>
       </div>
@@ -392,7 +609,20 @@ export default function CallDetailPage() {
       {call ? (
         <>
           <CallMetadata call={call} />
-          <TranscriptPanel callId={callId} />
+          <AnalysisPanel
+            callId={callId}
+            initial={call.analysis ?? null}
+            canRerun={canRerunAnalysis}
+            language={call.language}
+            script={script}
+            scriptToggle={<ScriptToggle script={script} onChange={setScript} />}
+          />
+          <TranscriptPanel
+            callId={callId}
+            callLanguage={call.language}
+            script={script}
+            scriptToggle={<ScriptToggle script={script} onChange={setScript} />}
+          />
           <AppointmentsPanel callId={callId} />
           <EventsPanel callId={callId} />
           <RecordingPanel callId={callId} canAccess={canAccessRecording} />

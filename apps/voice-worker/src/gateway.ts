@@ -5,6 +5,12 @@ import type { StorageProvider, VoiceProviders } from "@ovozai/integrations";
 import { CallSession } from "./call-session";
 import { WebSocketTransport } from "./websocket-transport";
 import type { VoiceInternalClient } from "./internal-client";
+import {
+  isQuotaExceededError,
+  languageFromPhone,
+  playQuotaExceeded,
+  quotaExceededMessage,
+} from "./quota";
 
 export interface TestTicketPayload {
   agentId: string;
@@ -174,12 +180,29 @@ async function runSession(
   try {
     transport.send({ type: "state", state: "connecting" });
     transport.send({ type: "config", serverAudio, sttServer });
-    const created = await deps.internal.createCall({
-      agentId: payload.agentId,
-      direction: "INBOUND",
-      fromE164: "+998000000000",
-      toE164: "+998000000001",
-    });
+    const fromE164 = "+998000000000";
+    let created: Awaited<ReturnType<typeof deps.internal.createCall>>;
+    try {
+      created = await deps.internal.createCall({
+        agentId: payload.agentId,
+        direction: "INBOUND",
+        fromE164,
+        toE164: "+998000000001",
+      });
+    } catch (error) {
+      if (!isQuotaExceededError(error)) throw error;
+      // Monthly minutes used up: say so politely instead of a generic failure.
+      deps.logger?.("gateway session refused: call-minute quota exceeded");
+      const language = languageFromPhone(fromE164);
+      transport.send({
+        type: "caption",
+        role: "AGENT",
+        text: quotaExceededMessage(language),
+        language: language.toLowerCase(),
+      });
+      await playQuotaExceeded(transport, deps.providers.tts, language, deps.logger);
+      return;
+    }
     transport.send({ type: "call", callId: created.callId });
     transport.send({ type: "state", state: "in_call" });
 

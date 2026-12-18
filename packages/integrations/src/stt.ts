@@ -28,3 +28,17 @@ export interface SttProvider {
   readonly name: string;
   transcribe(audio: AsyncIterable<AudioChunk>, options: SttOptions): AsyncIterable<SttResult>;
 }
+
+/**
+ * The upload container + filename a batch STT API should receive for a captured
+ * encoding: browser-mic Opus is WebM, Telegram voice notes are OGG/Opus, and the
+ * dev/PSTN path is WAV (raw pcm16 is wrapped as WAV upstream).
+ */
+export function sttUploadFormat(encoding: AudioChunk["encoding"]): {
+  type: string;
+  filename: string;
+} {
+  if (encoding === "opus") return { type: "audio/webm", filename: "audio.webm" };
+  if (encoding === "ogg") return { type: "audio/ogg", filename: "audio.ogg" };
+  return { type: "audio/wav", filename: "audio.wav" };
+}

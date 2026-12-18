@@ -1,5 +1,5 @@
 import type { AudioChunk } from "./types";
-import type { SttOptions, SttProvider, SttResult } from "./stt";
+import { sttUploadFormat, type SttOptions, type SttProvider, type SttResult } from "./stt";
 import type { LlmCompletionOptions, LlmMessage, LlmProvider, LlmStreamChunk } from "./llm";
 import type { TtsOptions, TtsProvider } from "./tts";
 
@@ -13,6 +13,35 @@ export interface OpenAiConfig {
   apiKey: string;
   baseUrl?: string;
   model?: string;
+  /** Test seam for the LLM retry backoff (defaults to a real timer). */
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/** LLM attempts on a rate limit (429) or server error (5xx) before giving up. */
+const LLM_MAX_ATTEMPTS = 3;
+/** Longest single wait between attempts — a live caller/chat is waiting. */
+const LLM_MAX_RETRY_WAIT_MS = 15_000;
+
+const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * How long to wait before retrying a rate-limited/failed LLM request: the
+ * `retry-after` header, else a "try again in 9.2s" / "in 350ms" hint in the body
+ * (Groq, OpenAI), else exponential backoff — capped at LLM_MAX_RETRY_WAIT_MS.
+ * Exported for unit tests.
+ */
+export function llmRetryDelayMs(
+  retryAfter: string | null,
+  bodyText: string,
+  attempt: number,
+): number {
+  let seconds = retryAfter != null && retryAfter.trim() !== "" ? Number(retryAfter) : NaN;
+  if (!Number.isFinite(seconds)) {
+    const hint = /try again in\s*([\d.]+)\s*(ms|s)\b/i.exec(bodyText);
+    if (hint) seconds = hint[2]!.toLowerCase() === "ms" ? Number(hint[1]) / 1000 : Number(hint[1]);
+  }
+  const ms = Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 + 250 : 1000 * 2 ** attempt;
+  return Math.min(Math.round(ms), LLM_MAX_RETRY_WAIT_MS);
 }
 
 function baseUrlOf(config: OpenAiConfig): string {
@@ -62,18 +91,29 @@ export class OpenAiLlmProvider implements LlmProvider {
         : {}),
     };
 
-    const response = await fetch(`${baseUrlOf(this.config)}/chat/completions`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${this.config.apiKey}`,
-      },
-      body: JSON.stringify(body),
-    });
-    if (!response.ok || !response.body) {
-      throw new Error(`OpenAI LLM error ${response.status}: ${await response.text()}`);
+    const sleep = this.config.sleep ?? realSleep;
+    let response!: Response;
+    for (let attempt = 0; attempt < LLM_MAX_ATTEMPTS; attempt += 1) {
+      response = await fetch(`${baseUrlOf(this.config)}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${this.config.apiKey}`,
+        },
+        body: JSON.stringify(body),
+      });
+      if (response.ok && response.body) break;
+      const detail = await response.text();
+      // Rate limits (e.g. Groq's free-tier tokens/minute) and transient server
+      // errors are retried after the advertised wait; nothing has streamed yet.
+      const retryable = response.status === 429 || response.status >= 500;
+      if (!retryable || attempt === LLM_MAX_ATTEMPTS - 1) {
+        throw new Error(`OpenAI LLM error ${response.status}: ${detail}`);
+      }
+      await sleep(llmRetryDelayMs(response.headers.get("retry-after"), detail, attempt));
     }
 
+    if (!response.body) throw new Error(`OpenAI LLM error ${response.status}: empty body`);
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
@@ -147,10 +187,7 @@ export class OpenAiSttProvider implements SttProvider {
     }
     // Send the container Whisper expects for the captured format (browser mic is
     // typically opus-in-webm; the dev/PSTN path is wav).
-    const { type, filename } =
-      encoding === "opus"
-        ? { type: "audio/webm", filename: "audio.webm" }
-        : { type: "audio/wav", filename: "audio.wav" };
+    const { type, filename } = sttUploadFormat(encoding);
     const blob = new Blob(parts, { type });
 
     const form = new FormData();

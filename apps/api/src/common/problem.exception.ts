@@ -69,6 +69,14 @@ export const Problems = {
       detail: detail ?? "The request failed schema validation.",
       errors,
     }),
+  /** 402: a plan quota (e.g. monthly call minutes) is used up. */
+  quotaExceeded: (detail?: string): ProblemException =>
+    new ProblemException({
+      status: 402,
+      code: ERROR_CODES.quotaExceeded,
+      title: "Quota exceeded",
+      detail,
+    }),
   rateLimited: (detail?: string): ProblemException =>
     new ProblemException({ status: 429, code: ERROR_CODES.rateLimited, title: "Too many requests", detail }),
 } as const;

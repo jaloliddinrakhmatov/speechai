@@ -4,7 +4,7 @@ import { Public } from "../common/public.decorator";
 import { IntegrationsService } from "./integrations.service";
 
 /**
- * Google's OAuth redirect lands here. It carries no OvozAI session, so this
+ * Google's OAuth redirect lands here. It carries no SpeechAI session, so this
  * controller is `@Public()` and lives apart from the ADMIN-guarded
  * `IntegrationsController`. The org is recovered from the signed `state`.
  */

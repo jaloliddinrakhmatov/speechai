@@ -1,4 +1,4 @@
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, Optional } from "@nestjs/common";
 import { Prisma, type AppointmentStatus, type CallStatus } from "@ovozai/database";
 import { computeWer, cosineSimilarity, type EmbeddingProvider } from "@ovozai/integrations";
 import type {
@@ -43,10 +43,40 @@ import { EMBEDDING_PROVIDER } from "../knowledge/embedding.provider";
 import { WebhooksService } from "../webhooks/webhooks.service";
 import { IntegrationsService } from "../integrations/integrations.service";
 import { NotificationsService } from "../notifications/notifications.service";
+import { CallAnalysisService } from "../calls/call-analysis.service";
+import { PlanLimitsService } from "../billing/plan-limits.service";
 
 function orderedLanguages(primary: Language): Language[] {
   const all: Language[] = ["UZ", "RU", "EN"];
   return [primary, ...all.filter((l) => l !== primary)];
+}
+
+/** The agent config the voice-worker loads at the start of a call (or a Telegram chat). */
+export function toVoiceAgentConfig(agent: {
+  id: string;
+  name: string;
+  defaultLanguage: Language;
+  systemPrompt: string | null;
+  greeting: string | null;
+  voiceId: string | null;
+  transferNumber: string | null;
+  config: unknown;
+}): VoiceAgentConfig {
+  const config = agent.config as Record<string, unknown> | null;
+  const consent =
+    config && typeof config.consentAnnouncement === "string" ? config.consentAnnouncement : null;
+  return {
+    agentId: agent.id,
+    name: agent.name,
+    defaultLanguage: agent.defaultLanguage,
+    languages: orderedLanguages(agent.defaultLanguage),
+    systemPrompt: agent.systemPrompt ?? "You are a helpful voice receptionist.",
+    greeting: agent.greeting ?? "Hello, thank you for calling. How can I help you?",
+    consentAnnouncement: consent,
+    voiceId: agent.voiceId ?? null,
+    transferNumber: agent.transferNumber ?? null,
+    config: config as VoiceAgentConfig["config"],
+  };
 }
 
 /** Placeholder phone for a caller with no caller ID and no stated phone. */
@@ -85,6 +115,9 @@ export class InternalService {
     private readonly integrations: IntegrationsService,
     private readonly notifications: NotificationsService,
     @Inject(EMBEDDING_PROVIDER) private readonly embedder: EmbeddingProvider,
+    private readonly callAnalysis: CallAnalysisService,
+    // Optional so unit tests that construct the service positionally still work.
+    @Optional() private readonly planLimits?: PlanLimitsService,
   ) {}
 
   /** Create a call and return the agent config the voice-worker loads at start. */
@@ -115,6 +148,10 @@ export class InternalService {
     }
     const organizationId = agent.organizationId;
     const language = dto.language ?? agent.defaultLanguage;
+
+    // Free-tier minute quota: refuse before creating the call (402
+    // `quota_exceeded`; the channel should play QUOTA_EXCEEDED_SPOKEN_MESSAGE).
+    await this.planLimits?.assertWithinCallQuota(organizationId);
 
     // Link a returning caller (by carrier caller ID only) so the call shows up in
     // the customer's history and right-to-erasure finds every one of their calls.
@@ -149,24 +186,7 @@ export class InternalService {
       targetId: call.id,
     });
 
-    const config = agent.config as Record<string, unknown> | null;
-    const consent =
-      config && typeof config.consentAnnouncement === "string" ? config.consentAnnouncement : null;
-
-    const agentConfig: VoiceAgentConfig = {
-      agentId: agent.id,
-      name: agent.name,
-      defaultLanguage: agent.defaultLanguage,
-      languages: orderedLanguages(agent.defaultLanguage),
-      systemPrompt: agent.systemPrompt ?? "You are a helpful voice receptionist.",
-      greeting: agent.greeting ?? "Hello, thank you for calling. How can I help you?",
-      consentAnnouncement: consent,
-      voiceId: agent.voiceId ?? null,
-      transferNumber: agent.transferNumber ?? null,
-      config: config as VoiceAgentConfig["config"],
-    };
-
-    return { callId: call.id, organizationId, agent: agentConfig };
+    return { callId: call.id, organizationId, agent: toVoiceAgentConfig(agent) };
   }
 
   async appendEvent(callId: string, dto: CallEventReport): Promise<{ id: string }> {
@@ -252,6 +272,11 @@ export class InternalService {
         })
         .catch(() => undefined);
     }
+    if (dto.status && TERMINAL_CALL_STATUSES.has(dto.status)) {
+      // Post-call AI analysis (jobs-worker `call-analysis` queue). Idempotent per
+      // call (jobId = callId); best-effort so a Redis outage never fails the call.
+      await this.callAnalysis.trigger(updated.organizationId, updated.id).catch(() => undefined);
+    }
     return toCallDto(updated);
   }
 
@@ -297,6 +322,18 @@ export class InternalService {
       targetId: call.id,
       metadata: { target: dto.target, mode: dto.mode },
     });
+    await this.notifications
+      .dispatch(call.organizationId, {
+        event: "call.transferred",
+        channel: "IN_APP",
+        body: `A call was transferred to a human (${dto.mode}).`,
+        metadata: {
+          callId: call.id,
+          target: dto.target,
+          ...(dto.reason ? { reason: dto.reason } : {}),
+        },
+      })
+      .catch(() => undefined);
     return { status: "transferred", target: dto.target, mode: dto.mode };
   }
 
@@ -456,9 +493,10 @@ export class InternalService {
         event: "appointment.created",
         channel: "IN_APP",
         body: `Appointment "${dto.title}" was booked by the agent during a call.`,
-        metadata: { appointmentId: appointment.id },
+        metadata: { appointmentId: appointment.id, callId, source: "agent" },
       })
       .catch(() => undefined);
+    await this.recordOutcomeEvent(call, "appointment.booked", appointment.id);
     await this.webhooks
       .dispatch(organizationId, "appointment.created", {
         appointmentId: appointment.id,
@@ -577,9 +615,15 @@ export class InternalService {
         event: "appointment.rescheduled",
         channel: "IN_APP",
         body: `An appointment was rescheduled by the agent during a call.`,
-        metadata: { appointmentId: target.id },
+        metadata: {
+          appointmentId: target.id,
+          callId,
+          source: "agent",
+          previousStartsAt: target.startsAt.toISOString(),
+        },
       })
       .catch(() => undefined);
+    await this.recordOutcomeEvent(call, "appointment.rescheduled", target.id);
     await this.webhooks
       .dispatch(organizationId, "appointment.rescheduled", {
         appointmentId: target.id,
@@ -626,9 +670,10 @@ export class InternalService {
         event: "appointment.canceled",
         channel: "IN_APP",
         body: `An appointment was canceled by the agent during a call.`,
-        metadata: { appointmentId: target.id },
+        metadata: { appointmentId: target.id, callId, source: "agent" },
       })
       .catch(() => undefined);
+    await this.recordOutcomeEvent(call, "appointment.canceled", target.id);
     await this.webhooks
       .dispatch(organizationId, "appointment.canceled", { appointmentId: target.id })
       .catch(() => undefined);
@@ -814,6 +859,30 @@ export class InternalService {
       },
       orderBy: { startsAt: "asc" },
     });
+  }
+
+  /**
+   * Append a server-side CallEvent for a successful booking tool action. The
+   * post-call analyzer treats these as ground truth for the call's outcome
+   * (the worker's own `tool.invoked` events don't say whether the tool succeeded).
+   */
+  private async recordOutcomeEvent(
+    call: { id: string; organizationId: string },
+    type: "appointment.booked" | "appointment.rescheduled" | "appointment.canceled",
+    appointmentId: string,
+  ): Promise<void> {
+    try {
+      await this.prisma.base.callEvent.create({
+        data: {
+          callId: call.id,
+          organizationId: call.organizationId,
+          type,
+          payload: { appointmentId } as Prisma.InputJsonValue,
+        },
+      });
+    } catch {
+      // Best-effort: the appointment row (callId) is the fallback ground truth.
+    }
   }
 
   /** Load a call that is still live — tool routes are refused once it has ended. */

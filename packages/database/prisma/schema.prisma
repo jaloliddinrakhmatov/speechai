@@ -1,4 +1,4 @@
-// OvozAI — Prisma schema
+// SpeechAI — Prisma schema
 //
 // Prisma 7 notes:
 //   - The datasource block no longer carries a `url`. Connection config for the
@@ -149,6 +149,19 @@ enum CallStatus {
   TRANSFERRED
 }
 
+/// Channel a conversation happened on. VOICE = phone/browser call; TELEGRAM = a
+/// chat with an organization's own Telegram bot (one Call per bot+chat conversation).
+enum CallChannel {
+  VOICE
+  TELEGRAM
+}
+
+/// How a connected Telegram bot receives updates (exactly one is active per bot).
+enum TelegramBotMode {
+  WEBHOOK
+  POLLING
+}
+
 /// Speaker role for a transcript turn.
 enum TranscriptRole {
   CALLER
@@ -215,6 +228,44 @@ enum NotificationChannel {
   EMAIL
   SMS
   IN_APP
+  /// Telegram Bot API message to the org's linked chat (TelegramConnection).
+  TELEGRAM
+}
+
+/// Lifecycle of a post-call AI analysis (CallAnalysis).
+enum CallAnalysisStatus {
+  PENDING
+  DONE
+  FAILED
+}
+
+/// Overall caller sentiment, as judged by the post-call analyzer.
+enum CallSentiment {
+  POSITIVE
+  NEUTRAL
+  NEGATIVE
+}
+
+/// What the caller primarily wanted.
+enum CallIntent {
+  BOOKING
+  PRICE_INQUIRY
+  INFO
+  RESCHEDULE
+  CANCEL
+  COMPLAINT
+  OTHER
+}
+
+/// How the call ended from the business's point of view.
+enum CallOutcome {
+  BOOKED
+  RESCHEDULED
+  CANCELED
+  ANSWERED
+  TRANSFERRED
+  UNRESOLVED
+  ABANDONED
 }
 
 /// Delivery state of a notification.
@@ -230,19 +281,19 @@ enum NotificationStatus {
 
 /// A tenant. Every tenant-scoped table in later phases carries `organizationId`.
 model Organization {
-  id        String             @id @default(uuid())
-  name      String
-  slug      String             @unique
-  status    OrganizationStatus @default(ACTIVE)
+  id                      String             @id @default(uuid())
+  name                    String
+  slug                    String             @unique
+  status                  OrganizationStatus @default(ACTIVE)
   /// Default BCP-47 locale for the org (e.g. "uz", "ru", "en").
-  locale    String             @default("uz")
+  locale                  String             @default("uz")
   /// Data-retention policy (Phase 7). Max age in days before call recordings /
   /// transcript content are purged by the retention sweep; null = retain forever.
-  recordingRetentionDays  Int?     @map("recording_retention_days")
-  transcriptRetentionDays Int?     @map("transcript_retention_days")
-  createdAt DateTime           @default(now()) @map("created_at")
-  updatedAt DateTime           @updatedAt @map("updated_at")
-  deletedAt DateTime?          @map("deleted_at")
+  recordingRetentionDays  Int?               @map("recording_retention_days")
+  transcriptRetentionDays Int?               @map("transcript_retention_days")
+  createdAt               DateTime           @default(now()) @map("created_at")
+  updatedAt               DateTime           @updatedAt @map("updated_at")
+  deletedAt               DateTime?          @map("deleted_at")
 
   memberships        Membership[]
   sessions           Session[]
@@ -269,6 +320,9 @@ model Organization {
   integrations       Integration[]
   notifications      Notification[]
   usageRollups       UsageRollup[]
+  callAnalyses       CallAnalysis[]
+  telegramConnection TelegramConnection?
+  telegramBots       TelegramBot[]
 
   @@map("organizations")
 }
@@ -435,19 +489,19 @@ model AuditLog {
 /// A configured AI voice receptionist. `config` holds model params, tool
 /// toggles, business hours, etc. Published snapshots live in AgentVersion.
 model Agent {
-  id             String      @id @default(uuid())
-  organizationId String      @map("organization_id")
-  name           String
-  status         AgentStatus @default(DRAFT)
-  defaultLanguage Language   @default(UZ) @map("default_language")
-  systemPrompt   String?     @map("system_prompt")
-  voiceId        String?     @map("voice_id")
-  greeting       String?
-  transferNumber String?     @map("transfer_number")
-  config         Json?
-  createdAt      DateTime    @default(now()) @map("created_at")
-  updatedAt      DateTime    @updatedAt @map("updated_at")
-  deletedAt      DateTime?   @map("deleted_at")
+  id              String      @id @default(uuid())
+  organizationId  String      @map("organization_id")
+  name            String
+  status          AgentStatus @default(DRAFT)
+  defaultLanguage Language    @default(UZ) @map("default_language")
+  systemPrompt    String?     @map("system_prompt")
+  voiceId         String?     @map("voice_id")
+  greeting        String?
+  transferNumber  String?     @map("transfer_number")
+  config          Json?
+  createdAt       DateTime    @default(now()) @map("created_at")
+  updatedAt       DateTime    @updatedAt @map("updated_at")
+  deletedAt       DateTime?   @map("deleted_at")
 
   organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   versions       AgentVersion[]
@@ -455,6 +509,7 @@ model Agent {
   appointments   Appointment[]
   calls          Call[]
   phoneNumbers   PhoneNumber[]
+  telegramBots   TelegramBot[]
 
   @@index([organizationId])
   @@map("agents")
@@ -550,24 +605,29 @@ model KnowledgeChunk {
 
 /// A caller/contact known to an organization. PII.
 model Customer {
-  id              String    @id @default(uuid())
-  organizationId  String    @map("organization_id")
-  phoneE164       String    @map("phone_e164")
-  name            String?
-  email           String?
-  locale          String    @default("uz")
-  notes           String?
-  tags            String[]  @default([])
-  lastContactedAt DateTime? @map("last_contacted_at")
-  createdAt       DateTime  @default(now()) @map("created_at")
-  updatedAt       DateTime  @updatedAt @map("updated_at")
-  deletedAt       DateTime? @map("deleted_at")
+  id               String    @id @default(uuid())
+  organizationId   String    @map("organization_id")
+  phoneE164        String    @map("phone_e164")
+  name             String?
+  email            String?
+  locale           String    @default("uz")
+  notes            String?
+  tags             String[]  @default([])
+  lastContactedAt  DateTime? @map("last_contacted_at")
+  /// Telegram user id (string: ids exceed 32 bits) when the customer reached the
+  /// org through its Telegram bot; their verified phone arrives via a contact share.
+  telegramUserId   String?   @map("telegram_user_id")
+  telegramUsername String?   @map("telegram_username")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+  deletedAt        DateTime? @map("deleted_at")
 
   organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   appointments Appointment[]
   calls        Call[]
 
   @@index([organizationId])
+  @@index([organizationId, telegramUserId])
   @@index([organizationId, phoneE164])
   @@index([organizationId, createdAt])
   @@map("customers")
@@ -630,8 +690,10 @@ model Call {
   phoneNumberId      String?       @map("phone_number_id")
   /// E.164 target a transfer was handed off to (Phase 5).
   transferredTo      String?       @map("transferred_to")
-  /// External room/session reference (e.g. LiveKit room name).
+  /// External room/session reference (e.g. LiveKit room name; `tg:<botId>:<chatId>` for Telegram).
   externalRef        String?       @map("external_ref")
+  /// VOICE (default) or TELEGRAM (an AI-receptionist chat on the org's own bot).
+  channel            CallChannel   @default(VOICE)
   createdAt          DateTime      @default(now()) @map("created_at")
   updatedAt          DateTime      @updatedAt @map("updated_at")
 
@@ -643,10 +705,12 @@ model Call {
   transcript   Transcript?
   usageRecords UsageRecord[]
   appointments Appointment[]
+  analysis     CallAnalysis?
 
   @@index([organizationId])
   @@index([organizationId, status, startedAt])
   @@index([organizationId, startedAt])
+  @@index([externalRef])
   @@map("calls")
 }
 
@@ -670,13 +734,13 @@ model CallEvent {
 
 /// One transcript per call; authoritative content is the ordered TranscriptTurns.
 model Transcript {
-  id             String           @id @default(uuid())
-  callId         String           @unique @map("call_id")
-  organizationId String           @map("organization_id")
-  language       Language         @default(UZ)
-  fullText       String?          @map("full_text")
-  createdAt      DateTime         @default(now()) @map("created_at")
-  updatedAt      DateTime         @updatedAt @map("updated_at")
+  id             String   @id @default(uuid())
+  callId         String   @unique @map("call_id")
+  organizationId String   @map("organization_id")
+  language       Language @default(UZ)
+  fullText       String?  @map("full_text")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
 
   call         Call             @relation(fields: [callId], references: [id], onDelete: Cascade)
   organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
@@ -758,18 +822,18 @@ model PhoneNumber {
 /// A tenant-registered destination for outbound event notifications. `secret` is
 /// stored hashed; deliveries are signed HMAC-SHA256 (docs/API.md §13).
 model WebhookEndpoint {
-  id             String            @id @default(uuid())
-  organizationId String            @map("organization_id")
+  id             String        @id @default(uuid())
+  organizationId String        @map("organization_id")
   url            String
-  events         String[]          @default([])
+  events         String[]      @default([])
   /// HMAC signing secret for outbound deliveries. Must be recoverable to sign,
   /// so it is NOT a one-way hash: store encrypted at rest in production (KMS /
   /// secretRef, see docs/SECURITY.md §5); plaintext is used only in dev.
-  secret         String            @map("hashed_secret")
-  status         WebhookStatus     @default(ACTIVE)
-  createdAt      DateTime          @default(now()) @map("created_at")
-  updatedAt      DateTime          @updatedAt @map("updated_at")
-  deletedAt      DateTime?         @map("deleted_at")
+  secret         String        @map("hashed_secret")
+  status         WebhookStatus @default(ACTIVE)
+  createdAt      DateTime      @default(now()) @map("created_at")
+  updatedAt      DateTime      @updatedAt @map("updated_at")
+  deletedAt      DateTime?     @map("deleted_at")
 
   organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   deliveries   WebhookDelivery[]
@@ -929,4 +993,104 @@ model UsageRollup {
   @@unique([organizationId, metric, periodKey])
   @@index([organizationId])
   @@map("usage_rollups")
+}
+
+/// Post-call AI analysis (1:1 with Call). Written by the jobs-worker's
+/// `call-analysis` queue after a call ends; re-runnable from the dashboard.
+/// Holds transcript-derived content (summary, customer name) → PII; purged with
+/// the transcript by the retention sweep and cascades on call delete.
+model CallAnalysis {
+  id             String             @id @default(uuid())
+  organizationId String             @map("organization_id")
+  callId         String             @unique @map("call_id")
+  status         CallAnalysisStatus @default(PENDING)
+  /// Short summary in the call's language.
+  summary        String?
+  sentiment      CallSentiment?
+  intent         CallIntent?
+  outcome        CallOutcome?
+  /// 0–100: how well the agent handled the call.
+  qualityScore   Int?               @map("quality_score")
+  customerName   String?            @map("customer_name")
+  followUpNeeded Boolean            @default(false) @map("follow_up_needed")
+  followUpNote   String?            @map("follow_up_note")
+  /// Analyzer model id (e.g. "claude-opus-5-5", "local-heuristic-v1").
+  model          String?
+  error          String?
+  analyzedAt     DateTime?          @map("analyzed_at")
+  createdAt      DateTime           @default(now()) @map("created_at")
+  updatedAt      DateTime           @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  call         Call         @relation(fields: [callId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([organizationId, outcome])
+  @@map("call_analyses")
+}
+
+/// An organization's linked Telegram chat (one per org) for the shared platform
+/// bot, plus per-event toggles. Linking uses a one-time `/start <code>` deep link
+/// (only the code's SHA-256 is stored) verified by polling getUpdates.
+model TelegramConnection {
+  id                 String    @id @default(uuid())
+  organizationId     String    @unique @map("organization_id")
+  /// Telegram chat id (string: group ids are negative and exceed 32 bits). Null until linked.
+  chatId             String?   @map("chat_id")
+  /// "private" | "group" | "supergroup" | "channel".
+  chatType           String?   @map("chat_type")
+  /// Group title or the user's display name.
+  chatTitle          String?   @map("chat_title")
+  chatUsername       String?   @map("chat_username")
+  /// SHA-256 (hex) of the pending one-time link code; cleared once linked.
+  linkCodeHash       String?   @unique @map("link_code_hash")
+  linkCodeExpiresAt  DateTime? @map("link_code_expires_at")
+  notifyAppointments Boolean   @default(true) @map("notify_appointments")
+  notifyTransfers    Boolean   @default(true) @map("notify_transfers")
+  notifyCallAlerts   Boolean   @default(true) @map("notify_call_alerts")
+  connectedAt        DateTime? @map("connected_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("telegram_connections")
+}
+
+/// An organization's OWN Telegram bot (token from @BotFather) answered 24/7 by an
+/// AI agent — the Telegram AI receptionist. Distinct from `TelegramConnection`
+/// (the shared platform bot that sends owner notifications). The token is stored
+/// AES-256-GCM encrypted (`SECRETS_ENCRYPTION_KEY`); only a SHA-256 of the webhook
+/// `secret_token` is kept.
+model TelegramBot {
+  id                String          @id @default(uuid())
+  organizationId    String          @map("organization_id")
+  /// Agent that answers this bot's chats (null if the agent was deleted).
+  agentId           String?         @map("agent_id")
+  /// Telegram's numeric bot id (from getMe). Globally unique: one bot, one org.
+  telegramBotId     String          @unique @map("telegram_bot_id")
+  username          String
+  displayName       String?         @map("display_name")
+  /// `v1.<iv>.<tag>.<ciphertext>` (base64url) — never returned by the public API.
+  tokenCiphertext   String          @map("token_ciphertext")
+  enabled           Boolean         @default(true)
+  mode              TelegramBotMode @default(POLLING)
+  /// SHA-256 (hex) of the webhook `secret_token`; null in polling mode.
+  webhookSecretHash String?         @map("webhook_secret_hash")
+  /// Optional greeting override (else the agent's greeting) sent on /start.
+  greeting          String?
+  /// Reply with a voice note when the customer sent a voice message.
+  voiceReplies      Boolean         @default(false) @map("voice_replies")
+  /// Highest update_id handed off (polling offset = this + 1).
+  lastUpdateId      BigInt?         @map("last_update_id")
+  lastMessageAt     DateTime?       @map("last_message_at")
+  lastError         String?         @map("last_error")
+  createdAt         DateTime        @default(now()) @map("created_at")
+  updatedAt         DateTime        @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  agent        Agent?       @relation(fields: [agentId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId])
+  @@map("telegram_bots")
 }

@@ -4,6 +4,8 @@ import { LandingNav } from "@/components/landing/landing-nav";
 import { Reveal } from "@/components/landing/reveal";
 import { Faq } from "@/components/landing/faq";
 import { ShaderCanvas } from "@/components/landing/shader-canvas";
+import { fetchPublicStats, formatStat } from "@/lib/public-stats";
+import type { PublicStatsResponse } from "@ovozai/contracts";
 
 /* --------------------------------- data ---------------------------------- */
 
@@ -66,7 +68,7 @@ const STEPS = [
   {
     n: "03",
     title: "Go live",
-    body: "Point your number at OvozAI. It answers 24/7, books appointments, and hands off to your team when it matters.",
+    body: "Point your number at SpeechAI. It answers 24/7, books appointments, and hands off to your team when it matters.",
   },
 ] as const;
 
@@ -118,7 +120,7 @@ const PLANS = [
     highlight: false,
     features: [
       "1 AI agent",
-      "100 call-minutes / month",
+      "60 call-minutes / month",
       "Uzbek · Russian · English",
       "Knowledge base & booking",
       "Browser test agent",
@@ -156,8 +158,11 @@ const PLANS = [
 
 /* --------------------------------- page ---------------------------------- */
 
-export default function HomePage() {
+export default async function HomePage() {
   const year = new Date().getFullYear();
+  // Live platform totals (ISR, revalidated every 10 min); null when the API is
+  // down or the numbers are still too small to show.
+  const liveStats = await fetchPublicStats();
 
   return (
     <div className="relative min-h-dvh overflow-hidden bg-[#06070b] text-white antialiased">
@@ -190,7 +195,7 @@ export default function HomePage() {
                 className="lp-fade-up mt-6 max-w-xl text-pretty text-lg leading-relaxed text-white/60"
                 style={{ animationDelay: "160ms" }}
               >
-                OvozAI answers your phone in Uzbek, Russian, and English — booking
+                SpeechAI answers your phone in Uzbek, Russian, and English — booking
                 appointments, answering from your knowledge base, and handing off to a
                 human the moment a call needs one.
               </p>
@@ -262,6 +267,8 @@ export default function HomePage() {
             ))}
           </div>
         </section>
+
+        {liveStats ? <LiveNumbers stats={liveStats} /> : null}
 
         {/* ---------------------------- INDUSTRIES -------------------------- */}
         <section className="mx-auto w-full max-w-6xl px-5 pb-6">
@@ -504,10 +511,10 @@ export default function HomePage() {
             <span className="grid h-6 w-6 place-items-center rounded-md bg-gradient-to-br from-[var(--lp-accent)] to-[var(--lp-accent-2)] text-xs font-bold text-black">
               O
             </span>
-            <span className="text-white/70">OvozAI</span>
+            <span className="text-white/70">SpeechAI</span>
             <span>— AI voice agents for Uzbekistan</span>
           </div>
-          <span>© {year} OvozAI</span>
+          <span>© {year} SpeechAI</span>
         </div>
       </footer>
     </div>
@@ -525,6 +532,44 @@ const MARQUEE = [
   "Human handoff",
   "24/7",
 ];
+
+/** "SpeechAI in numbers" — real, platform-wide totals from `GET /public/stats`. */
+function LiveNumbers({ stats }: { stats: PublicStatsResponse }) {
+  const items = [
+    { value: formatStat(stats.callsHandled), label: "Calls handled" },
+    { value: formatStat(stats.minutesTalked), label: "Minutes talked" },
+    { value: formatStat(stats.appointmentsBooked), label: "Appointments booked" },
+    { value: formatStat(stats.languagesServed), label: "Languages served" },
+  ];
+  return (
+    <section aria-labelledby="live-numbers" className="mx-auto w-full max-w-6xl px-5 pb-16">
+      <Reveal>
+        <div className="flex flex-col items-center gap-6 rounded-3xl border border-white/10 bg-white/[0.02] px-6 py-8 sm:flex-row sm:justify-between">
+          <p
+            id="live-numbers"
+            className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.2em] text-white/45"
+          >
+            <span className="relative flex h-1.5 w-1.5">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+              <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-400" />
+            </span>
+            SpeechAI in numbers
+          </p>
+          <dl className="grid w-full grid-cols-2 gap-6 sm:w-auto sm:grid-cols-4 sm:gap-10">
+            {items.map((item) => (
+              <div key={item.label} className="flex flex-col items-center sm:items-start">
+                <dt className="order-2 mt-1 text-xs text-white/45">{item.label}</dt>
+                <dd className="order-1 font-display text-2xl font-semibold tabular-nums text-white">
+                  {item.value}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      </Reveal>
+    </section>
+  );
+}
 
 function SectionLabel({ children, center = false }: { children: ReactNode; center?: boolean }) {
   return (
@@ -610,7 +655,7 @@ function CallCard() {
           <Bubble side="caller" lang="Caller">
             Ertaga soat 15:00 ga yozsangiz.
           </Bubble>
-          <Bubble side="agent" lang="OvozAI">
+          <Bubble side="agent" lang="SpeechAI">
             15:00 band. Soat 15:30 yoki 16:00 bo‘sh — qaysi biri qulay?
           </Bubble>
         </div>
@@ -622,9 +667,9 @@ function CallCard() {
 function TranscriptCard() {
   const turns = [
     { who: "Caller", uz: "Assalomu alaykum, qabulga yozmoqchiman.", agent: false },
-    { who: "OvozAI", uz: "Albatta! Qaysi kun va soatga yozamiz?", agent: true },
+    { who: "SpeechAI", uz: "Albatta! Qaysi kun va soatga yozamiz?", agent: true },
     { who: "Caller", uz: "Payshanba kuni ertalab.", agent: false },
-    { who: "OvozAI", uz: "Payshanba 09:00 bo‘sh. Ismingizni ayting, band qilaman.", agent: true },
+    { who: "SpeechAI", uz: "Payshanba 09:00 bo‘sh. Ismingizni ayting, band qilaman.", agent: true },
   ];
   return (
     <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-black/30 p-5 backdrop-blur-xl">

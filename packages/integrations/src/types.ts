@@ -13,8 +13,9 @@ export interface AudioChunk {
   data: Uint8Array;
   /** Sample rate in Hz (e.g. 8000 for PSTN, 16000/48000 for wideband). */
   sampleRate: number;
-  /** Encoding of `data`. */
-  encoding: "pcm16" | "opus" | "mulaw" | "wav";
+  /** Encoding of `data`. `opus` = Opus in WebM (browser mic); `ogg` = Opus in an
+   *  OGG container (Telegram voice notes). */
+  encoding: "pcm16" | "opus" | "mulaw" | "wav" | "ogg";
 }
 
 /** Common shape for a streaming provider result with a terminal signal. */

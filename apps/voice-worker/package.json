@@ -16,7 +16,9 @@
   "dependencies": {
     "@ovozai/contracts": "workspace:*",
     "@ovozai/integrations": "workspace:*",
+    "bullmq": "catalog:",
     "dotenv": "catalog:",
+    "ioredis": "catalog:",
     "ws": "catalog:"
   },
   "optionalDependencies": {
@@ -31,6 +33,7 @@
     "tsup": "catalog:",
     "tsx": "catalog:",
     "typescript": "catalog:",
-    "vitest": "catalog:"
+    "vitest": "catalog:",
+    "@anthropic-ai/sdk": "catalog:"
   }
 }

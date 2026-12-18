@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { EmbeddingProvider } from "@ovozai/integrations";
 import type { AuditService } from "../audit/audit.service";
+import type { CallAnalysisService } from "../calls/call-analysis.service";
 import type { IntegrationsService } from "../integrations/integrations.service";
 import type { NotificationsService } from "../notifications/notifications.service";
 import type { PrismaService } from "../prisma/prisma.service";
@@ -27,6 +28,7 @@ describe("InternalService booking", () => {
   const base = {
     ...tx,
     call: { findFirst: vi.fn(), update: vi.fn() },
+    callEvent: { create: vi.fn().mockResolvedValue({}) },
     agent: { findFirst: vi.fn() },
     appointment: { ...tx.appointment, updateMany: vi.fn() },
     $transaction: vi.fn((fn: (client: typeof tx) => Promise<unknown>) => fn(tx)),
@@ -41,6 +43,9 @@ describe("InternalService booking", () => {
     dispatch: vi.fn().mockResolvedValue(undefined),
   } as unknown as NotificationsService;
   const embedder = {} as EmbeddingProvider;
+  const callAnalysis = {
+    trigger: vi.fn().mockResolvedValue(undefined),
+  } as unknown as CallAnalysisService;
 
   const service = new InternalService(
     prisma,
@@ -49,6 +54,7 @@ describe("InternalService booking", () => {
     integrations,
     notifications,
     embedder,
+    callAnalysis,
   );
 
   function givenCall(overrides: Record<string, unknown> = {}) {
@@ -189,5 +195,109 @@ describe("InternalService booking", () => {
     const res = await service.cancelAppointment(CALL_ID, { appointmentId: "any" });
     expect(res).toEqual({ canceled: false, reason: "not_found" });
     expect(base.appointment.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("records a server-side outcome event + agent-sourced notification on a booking", async () => {
+    givenCall({ fromE164: "+998901234567" });
+    tx.customer.findFirst.mockResolvedValue({ id: "cust-1", name: null });
+    const res = await service.bookAppointment(CALL_ID, {
+      title: "Haircut",
+      startsAt: futureSlot(),
+    });
+    expect(res.booked).toBe(true);
+    expect(base.callEvent.create.mock.calls[0]![0].data).toMatchObject({
+      callId: CALL_ID,
+      organizationId: ORG,
+      type: "appointment.booked",
+      payload: { appointmentId: "appt-1" },
+    });
+    expect(notifications.dispatch).toHaveBeenCalledWith(
+      ORG,
+      expect.objectContaining({
+        event: "appointment.created",
+        metadata: expect.objectContaining({ appointmentId: "appt-1", source: "agent" }),
+      }),
+    );
+  });
+});
+
+describe("InternalService end-of-call + transfer", () => {
+  const base = {
+    call: { findFirst: vi.fn(), update: vi.fn() },
+    callEvent: { create: vi.fn().mockResolvedValue({}) },
+  };
+  const prisma = { base } as unknown as PrismaService;
+  const audit = { record: vi.fn() } as unknown as AuditService;
+  const webhooks = { dispatch: vi.fn().mockResolvedValue(undefined) } as unknown as WebhooksService;
+  const notifications = {
+    dispatch: vi.fn().mockResolvedValue(undefined),
+  } as unknown as NotificationsService;
+  const callAnalysis = { trigger: vi.fn().mockResolvedValue(undefined) };
+  const service = new InternalService(
+    prisma,
+    audit,
+    webhooks,
+    {} as IntegrationsService,
+    notifications,
+    {} as EmbeddingProvider,
+    callAnalysis as unknown as CallAnalysisService,
+  );
+  const now = new Date();
+  const callRow = {
+    id: CALL_ID,
+    organizationId: ORG,
+    agentId: null,
+    customerId: null,
+    direction: "INBOUND",
+    status: "IN_PROGRESS",
+    fromE164: "+998901234567",
+    toE164: null,
+    language: "UZ",
+    startedAt: now,
+    answeredAt: null,
+    endedAt: null,
+    durationSec: null,
+    endedReason: null,
+    recordingObjectKey: null,
+    recordingConsent: false,
+    costCents: null,
+    phoneNumberId: null,
+    transferredTo: null,
+    externalRef: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    base.call.findFirst.mockResolvedValue(callRow);
+  });
+
+  it("queues the post-call analysis when the call reaches a terminal status", async () => {
+    base.call.update.mockResolvedValue({ ...callRow, status: "COMPLETED", durationSec: 30 });
+    await service.updateCall(CALL_ID, { status: "COMPLETED", durationSec: 30 });
+    expect(callAnalysis.trigger).toHaveBeenCalledWith(ORG, CALL_ID);
+  });
+
+  it("does not queue analysis for non-terminal updates, and survives a queue outage", async () => {
+    base.call.update.mockResolvedValue({ ...callRow, status: "IN_PROGRESS" });
+    await service.updateCall(CALL_ID, { status: "IN_PROGRESS" });
+    expect(callAnalysis.trigger).not.toHaveBeenCalled();
+
+    callAnalysis.trigger.mockRejectedValueOnce(new Error("redis down"));
+    base.call.update.mockResolvedValue({ ...callRow, status: "TRANSFERRED" });
+    await expect(service.updateCall(CALL_ID, { status: "TRANSFERRED" })).resolves.toMatchObject({
+      status: "TRANSFERRED",
+    });
+  });
+
+  it("dispatches a call.transferred notification (→ Telegram) on transfer", async () => {
+    await service.transferCall(CALL_ID, { target: "+998712000000", mode: "warm", reason: "VIP" });
+    expect(notifications.dispatch).toHaveBeenCalledWith(ORG, {
+      event: "call.transferred",
+      channel: "IN_APP",
+      body: expect.any(String),
+      metadata: { callId: CALL_ID, target: "+998712000000", reason: "VIP" },
+    });
   });
 });

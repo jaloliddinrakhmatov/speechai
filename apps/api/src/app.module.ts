@@ -27,6 +27,9 @@ import { IntegrationsModule } from "./integrations/integrations.module";
 import { NotificationsModule } from "./notifications/notifications.module";
 import { ComplianceModule } from "./compliance/compliance.module";
 import { MetricsModule } from "./metrics/metrics.module";
+import { ReportsModule } from "./reports/reports.module";
+import { PublicModule } from "./public/public.module";
+import { TelegramBotsModule } from "./telegram-bots/telegram-bots.module";
 import { HttpMetricsInterceptor } from "./metrics/http-metrics.interceptor";
 
 @Module({
@@ -59,6 +62,9 @@ import { HttpMetricsInterceptor } from "./metrics/http-metrics.interceptor";
     NotificationsModule,
     ComplianceModule,
     MetricsModule,
+    ReportsModule,
+    PublicModule,
+    TelegramBotsModule,
     InternalModule,
     HealthModule,
   ],

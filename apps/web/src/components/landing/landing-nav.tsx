@@ -39,7 +39,7 @@ export function LandingNav() {
             O
           </span>
           <span className="text-[15px] font-semibold tracking-tight text-white">
-            Ovoz<span className="text-white/50">AI</span>
+            Speech<span className="text-white/50">AI</span>
           </span>
         </Link>
 

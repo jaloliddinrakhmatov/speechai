@@ -51,3 +51,31 @@ export const usageSummaryResponseSchema = z.object({
   items: z.array(usageSummaryItemSchema),
 });
 export type UsageSummaryResponse = z.infer<typeof usageSummaryResponseSchema>;
+
+/**
+ * Monthly call-minute quota status (`GET /billing/quota`). A plan opts into a
+ * hard monthly cap with `limits.callMinutesQuota`; plans without it are
+ * unlimited (`limitMinutes: null`). The month runs in the org's timezone.
+ */
+export const callMinutesQuotaSchema = z.object({
+  planCode: z.string(),
+  limitMinutes: z.number().nullable(),
+  usedMinutes: z.number(),
+  remainingMinutes: z.number().nullable(),
+  exceeded: z.boolean(),
+  periodStart: z.string(),
+  /** When the quota resets: the 1st of next month, 00:00 in `timezone`. */
+  resetsAt: z.string(),
+  timezone: z.string(),
+});
+export type CallMinutesQuota = z.infer<typeof callMinutesQuotaSchema>;
+
+/**
+ * What a voice channel should say when a call is refused because the org's
+ * monthly minute quota is used up (problem code `quota_exceeded`).
+ */
+export const QUOTA_EXCEEDED_SPOKEN_MESSAGE = {
+  UZ: "Kechirasiz, hozir qo‘ng‘iroqni qabul qila olmaymiz. Iltimos, keyinroq qayta qo‘ng‘iroq qiling.",
+  RU: "Извините, сейчас мы не можем принять звонок. Пожалуйста, перезвоните позже.",
+  EN: "Sorry, we can't take your call right now. Please call back later.",
+} as const;

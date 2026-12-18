@@ -100,7 +100,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
             </button>
             <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-sm">
               <span className="hidden truncate text-white/40 sm:inline">
-                {activeOrganization?.name ?? "OvozAI"}
+                {activeOrganization?.name ?? "SpeechAI"}
               </span>
               <span className="hidden text-white/20 sm:inline" aria-hidden>
                 /

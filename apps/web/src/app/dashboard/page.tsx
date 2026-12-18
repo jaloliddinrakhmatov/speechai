@@ -149,7 +149,7 @@ export default function DashboardOverviewPage() {
     return (
       <div className="flex flex-col gap-8">
         <PageHeader
-          eyebrow="Welcome to OvozAI"
+          eyebrow="Welcome to SpeechAI"
           title={<span className="text-gradient">Let’s set up your workspace</span>}
           description="Create an organization to start building your AI receptionist — you’ll be its owner."
         />
@@ -190,6 +190,15 @@ function Overview({
     const answerRate = data.calls.length
       ? Math.round((handled.length / data.calls.length) * 100)
       : null;
+    // Post-call AI analysis: average quality + booking conversion of analysed calls.
+    const scored = data.calls.filter((c) => typeof c.qualityScore === "number");
+    const avgQuality = scored.length
+      ? Math.round(scored.reduce((sum, c) => sum + (c.qualityScore ?? 0), 0) / scored.length)
+      : null;
+    const analysed = data.calls.filter((c) => c.outcome && c.outcome !== "ABANDONED");
+    const bookingRate = analysed.length
+      ? Math.round((analysed.filter((c) => c.outcome === "BOOKED").length / analysed.length) * 100)
+      : null;
     const nextWeek = data.upcoming.filter(
       (a) => Date.parse(a.startsAt) < Date.now() + 7 * DAY_MS,
     ).length;
@@ -198,6 +207,8 @@ function Overview({
       last7,
       delta: last7 - prev7,
       answerRate,
+      avgQuality,
+      bookingRate,
       nextWeek,
       activeAgents: data.agents.filter((a) => a.status === "ACTIVE").length,
     };
@@ -263,7 +274,11 @@ function Overview({
         <StatCard
           label="Handled by AI"
           value={stats?.answerRate === null || !stats ? "—" : `${stats.answerRate}%`}
-          hint="Completed or transferred · 14 days"
+          hint={
+            stats && stats.avgQuality !== null
+              ? `AI quality ${stats.avgQuality}/100 · ${stats.bookingRate ?? 0}% booked · 14 days`
+              : "Completed or transferred · 14 days"
+          }
           icon={<CheckIcon />}
           tone="emerald"
           loading={loading}

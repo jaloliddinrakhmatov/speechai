@@ -55,6 +55,28 @@ const envSchema = z
       .string()
       .default("http://localhost:3001/api/v1/integrations/google/calendar/callback"),
 
+    // --- Telegram notifications (one platform bot shared by all orgs; optional) ---
+    /** Bot token from @BotFather. Unset → Telegram is "not configured" (no sends). */
+    TELEGRAM_BOT_TOKEN: z.string().optional(),
+    /** Bot username without "@", used to build the t.me/<bot>?start=<code> deep link. */
+    TELEGRAM_BOT_USERNAME: z.string().optional(),
+    /** Bot API base URL (override only for a self-hosted Bot API server / tests). */
+    TELEGRAM_API_BASE_URL: z.string().optional(),
+    /** Lifetime of a one-time Telegram link code (seconds). Default 15 minutes. */
+    TELEGRAM_LINK_TTL_SECONDS: z.coerce.number().int().positive().default(900),
+
+    // --- Telegram AI receptionist (each org connects its OWN bot) ---
+    /** Public HTTPS base URL of this API (e.g. https://api.example.com). Set →
+     *  customer bots use a webhook at <url>/api/v1/telegram-bots/:id/webhook;
+     *  unset → the API long-polls getUpdates (local dev). */
+    PUBLIC_API_URL: z.string().optional(),
+    /** Long-polling for customer bots when PUBLIC_API_URL is unset: "auto" (on,
+     *  except NODE_ENV=test) or "off". Run polling on ONE API instance only. */
+    TELEGRAM_BOTS_POLLING: z.enum(["auto", "off"]).default("auto"),
+    /** AES-256-GCM key for secrets at rest (customer bot tokens): 32 bytes as hex
+     *  or base64, or a long random string. Required in production to connect bots. */
+    SECRETS_ENCRYPTION_KEY: z.string().optional(),
+
     // --- Object storage for recordings (Phase 5). Must match the voice-worker. ---
     STORAGE_PROVIDER: z.enum(["local", "s3"]).default("local"),
     STORAGE_LOCAL_DIR: z.string().optional(),

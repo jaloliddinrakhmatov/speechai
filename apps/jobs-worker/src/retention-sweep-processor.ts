@@ -101,6 +101,8 @@ export async function processRetentionSweepJob(
     });
     const callIds = calls.map((c) => c.id);
     if (callIds.length > 0) {
+      // The AI analysis is transcript-derived (summary, caller name) → same window.
+      await prisma.callAnalysis.deleteMany({ where: { callId: { in: callIds }, organizationId } });
       const transcripts = await prisma.transcript.findMany({
         where: { callId: { in: callIds }, organizationId },
         select: { id: true },

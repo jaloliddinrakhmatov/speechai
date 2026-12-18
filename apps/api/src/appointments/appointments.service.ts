@@ -133,7 +133,7 @@ export class AppointmentsService {
     dto: UpdateAppointmentRequest,
     ctx: RequestMeta,
   ): Promise<AppointmentDto> {
-    await this.load(id);
+    const before = await this.load(id);
     if (dto.agentId) await this.assertAgentExists(dto.agentId);
 
     const result = await this.prisma.tenant.appointment.updateMany({
@@ -157,7 +157,9 @@ export class AppointmentsService {
       metadata: dto.status ? { status: dto.status } : undefined,
       ip: ctx.ip,
     });
-    return toAppointmentDto(await this.load(id));
+    const after = await this.load(id);
+    await this.notifyChange(organizationId, before, after);
+    return toAppointmentDto(after);
   }
 
   /**
@@ -180,6 +182,31 @@ export class AppointmentsService {
       targetId: id,
       ip: ctx.ip,
     });
+  }
+
+  /** Dashboard edits that cancel or move an appointment notify like the agent path. */
+  private async notifyChange(
+    organizationId: string,
+    before: { status: string; startsAt: Date; title: string },
+    after: { id: string; status: string; startsAt: Date; title: string },
+  ): Promise<void> {
+    const canceled = after.status === "CANCELED" && before.status !== "CANCELED";
+    const moved = !canceled && after.startsAt.getTime() !== before.startsAt.getTime();
+    if (!canceled && !moved) return;
+    await this.notifications
+      .dispatch(organizationId, {
+        event: canceled ? "appointment.canceled" : "appointment.rescheduled",
+        channel: "IN_APP",
+        body: canceled
+          ? `Appointment "${after.title}" was canceled.`
+          : `Appointment "${after.title}" moved to ${after.startsAt.toISOString()}.`,
+        metadata: {
+          appointmentId: after.id,
+          source: "dashboard",
+          ...(moved ? { previousStartsAt: before.startsAt.toISOString() } : {}),
+        },
+      })
+      .catch(() => undefined);
   }
 
   private async load(id: string) {

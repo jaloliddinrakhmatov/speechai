@@ -1,5 +1,5 @@
 /**
- * OvozAI jobs-worker — process bootstrap.
+ * SpeechAI jobs-worker — process bootstrap.
  *
  * The only module with side effects: loads env, constructs the Prisma client +
  * embedding provider and the BullMQ `Worker` for the embedding/ingestion queue,
@@ -11,12 +11,13 @@
 import { Worker, type Job } from "bullmq";
 import {
   JOB_QUEUES,
+  callAnalysisJobSchema,
   embeddingJobSchema,
   retentionSweepJobSchema,
   usageRollupJobSchema,
   webhookJobSchema,
 } from "@ovozai/contracts";
-import { createStorageProvider } from "@ovozai/integrations";
+import { createStorageProvider, createTelegramBot } from "@ovozai/integrations";
 import { getRedisConnectionOptions } from "./redis-connection";
 import { createPrismaClient, loadWorkerEnv } from "./db";
 import { createEmbedderFromEnv } from "./embedder";
@@ -24,6 +25,9 @@ import { processEmbeddingJob } from "./embedding-processor";
 import { processWebhookJob } from "./webhook-processor";
 import { processUsageRollupJob } from "./usage-rollup-processor";
 import { processRetentionSweepJob } from "./retention-sweep-processor";
+import { createCallAnalyzerFromEnv } from "./call-analysis";
+import { processCallAnalysisJob } from "./call-analysis-processor";
+import { TelegramCallAlerts } from "./telegram-alerts";
 
 loadWorkerEnv();
 
@@ -46,13 +50,31 @@ const storage = createStorageProvider({
   endpoint: process.env.STORAGE_S3_ENDPOINT,
 });
 
+// Post-call AI analysis (Claude when ANTHROPIC_API_KEY is set, else local heuristic)
+// + optional Telegram alerts for calls that need attention.
+const callAnalyzer = createCallAnalyzerFromEnv();
+const telegramBot = createTelegramBot({
+  token: process.env.TELEGRAM_BOT_TOKEN,
+  username: process.env.TELEGRAM_BOT_USERNAME,
+  baseUrl: process.env.TELEGRAM_API_BASE_URL,
+});
+const callAlerts = telegramBot
+  ? new TelegramCallAlerts(prisma, telegramBot, process.env.APP_WEB_URL ?? "http://localhost:3000")
+  : null;
+
 console.info("────────────────────────────────────────────────────────");
-console.info(" OvozAI jobs-worker started");
+console.info(" SpeechAI jobs-worker started");
 console.info(
   " Queue: %s | concurrency: %d | embedder: %s",
   JOB_QUEUES.embedding,
   concurrency,
   embedder.model,
+);
+console.info(
+  " Call analysis: %s (%s) | Telegram alerts: %s",
+  callAnalyzer.name,
+  callAnalyzer.model,
+  callAlerts ? "on" : "off",
 );
 console.info(" Redis connection errors below (if any) are expected without Redis.");
 console.info("────────────────────────────────────────────────────────");
@@ -144,6 +166,48 @@ retentionWorker.on("failed", (job, error) =>
   console.error("[jobs-worker] retention job %s failed:", job?.id ?? "<unknown>", error.message),
 );
 
+const callAnalysisWorker = new Worker(
+  JOB_QUEUES.callAnalysis,
+  async (job: Job) => {
+    const data = callAnalysisJobSchema.parse(job.data);
+    try {
+      return await processCallAnalysisJob(
+        { prisma, analyzer: callAnalyzer, alerts: callAlerts },
+        data,
+      );
+    } catch (error) {
+      const maxAttempts = job.opts.attempts ?? 1;
+      if (job.attemptsMade + 1 >= maxAttempts) {
+        const message = error instanceof Error ? error.message : String(error);
+        await prisma.callAnalysis
+          .updateMany({
+            where: { callId: data.callId, organizationId: data.organizationId },
+            data: { status: "FAILED", error: message.slice(0, 500) },
+          })
+          .catch((markError) =>
+            console.error("[jobs-worker] could not mark call analysis FAILED:", markError),
+          );
+      }
+      throw error;
+    }
+  },
+  // Low concurrency: each job may be an LLM call.
+  { connection: getRedisConnectionOptions(), concurrency: Math.min(concurrency, 2) },
+);
+callAnalysisWorker.on("error", (error) =>
+  console.error("[jobs-worker] call-analysis worker error:", error.message),
+);
+callAnalysisWorker.on("completed", (job, result: unknown) =>
+  console.info("[jobs-worker] call-analysis job %s → %j", job.id ?? "<?>", result),
+);
+callAnalysisWorker.on("failed", (job, error) =>
+  console.error(
+    "[jobs-worker] call-analysis job %s failed:",
+    job?.id ?? "<unknown>",
+    error.message,
+  ),
+);
+
 let shuttingDown = false;
 async function shutdown(signal: NodeJS.Signals): Promise<void> {
   if (shuttingDown) return;
@@ -154,6 +218,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
     await webhookWorker.close();
     await usageWorker.close();
     await retentionWorker.close();
+    await callAnalysisWorker.close();
     await prisma.$disconnect();
   } catch (error) {
     console.error("[jobs-worker] shutdown error:", error instanceof Error ? error.message : error);

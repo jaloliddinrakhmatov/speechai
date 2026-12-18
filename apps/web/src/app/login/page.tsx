@@ -82,7 +82,7 @@ export default function LoginPage() {
   return (
     <AuthShell
       title="Welcome back"
-      subtitle="Sign in to your OvozAI dashboard."
+      subtitle="Sign in to your SpeechAI dashboard."
       footer={
         <>
           No account?{" "}

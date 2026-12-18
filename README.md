@@ -1,4 +1,4 @@
-<h1 align="center">🎙️ OvozAI</h1>
+<h1 align="center">🎙️ SpeechAI</h1>
 
 <p align="center">
   <b>An AI voice receptionist that answers your phone in Uzbek, Russian &amp; English</b><br/>

@@ -101,7 +101,7 @@ export function createCalendarProvider(
 // --- Notifications --------------------------------------------------------
 
 export interface NotificationMessage {
-  channel: "EMAIL" | "SMS" | "IN_APP";
+  channel: "EMAIL" | "SMS" | "IN_APP" | "TELEGRAM";
   recipient?: string;
   subject?: string;
   body: string;

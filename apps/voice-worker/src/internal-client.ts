@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import {
   HEADERS,
   INTERNAL_ROUTES,
+  TELEGRAM_INTERNAL_ROUTES,
   type BookAppointmentToolRequest,
   type BookAppointmentToolResponse,
   type CallEventReport,
@@ -14,9 +15,14 @@ import {
   type InternalCreateCallResponse,
   type KnowledgeRetrievalToolRequest,
   type KnowledgeRetrievalToolResponse,
+  type OpenTelegramConversationRequest,
+  type OpenTelegramConversationResponse,
   type RecordWerRequest,
   type RescheduleAppointmentToolRequest,
   type RescheduleAppointmentToolResponse,
+  type ShareTelegramContactRequest,
+  type ShareTelegramContactResponse,
+  type TelegramBotRuntime,
   type TranscriptTurnReport,
   type TransferCallToolRequest,
   type TransferCallToolResponse,
@@ -54,6 +60,43 @@ export interface VoiceInternalClient {
   recordWer(callId: string, req: RecordWerRequest): Promise<{ id: string }>;
 }
 
+/** Internal-channel operations of the Telegram AI receptionist (mockable in tests). */
+export interface TelegramInternalClient {
+  telegramBotRuntime(botId: string): Promise<TelegramBotRuntime>;
+  openTelegramConversation(
+    req: OpenTelegramConversationRequest,
+  ): Promise<OpenTelegramConversationResponse>;
+  shareTelegramContact(
+    callId: string,
+    req: ShareTelegramContactRequest,
+  ): Promise<ShareTelegramContactResponse>;
+  sweepTelegramConversations(idleMinutes: number): Promise<{ closed: number }>;
+}
+
+/**
+ * Error from the internal channel, carrying the HTTP status (e.g. 404 bot gone)
+ * and the problem+json `code` when the API sent one (e.g. `quota_exceeded`).
+ */
+export class InternalApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+  ) {
+    super(message);
+    this.name = "InternalApiError";
+  }
+}
+
+function problemCode(body: string): string | undefined {
+  try {
+    const parsed = JSON.parse(body) as { code?: unknown };
+    return typeof parsed.code === "string" ? parsed.code : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export interface InternalClientConfig {
   baseUrl: string;
   serviceToken: string;
@@ -64,7 +107,7 @@ export interface InternalClientConfig {
  * HTTP client for the API's internal voice channel. Each request is signed with
  * the service token + an HMAC over `"<t>.<raw-body>"` (matching InternalAuthGuard).
  */
-export class InternalApiClient implements VoiceInternalClient {
+export class InternalApiClient implements VoiceInternalClient, TelegramInternalClient {
   constructor(private readonly config: InternalClientConfig) {}
 
   private async send<T>(method: "POST" | "PATCH", path: string, body: unknown): Promise<T> {
@@ -81,7 +124,12 @@ export class InternalApiClient implements VoiceInternalClient {
       body: raw,
     });
     if (!response.ok) {
-      throw new Error(`internal ${method} ${path} -> ${response.status}: ${await response.text()}`);
+      const text = await response.text();
+      throw new InternalApiError(
+        `internal ${method} ${path} -> ${response.status}: ${text}`,
+        response.status,
+        problemCode(text),
+      );
     }
     return (await response.json()) as T;
   }
@@ -136,5 +184,22 @@ export class InternalApiClient implements VoiceInternalClient {
   }
   recordWer(callId: string, req: RecordWerRequest): Promise<{ id: string }> {
     return this.send("POST", INTERNAL_ROUTES.recordWer(callId), req);
+  }
+  telegramBotRuntime(botId: string): Promise<TelegramBotRuntime> {
+    return this.send("POST", TELEGRAM_INTERNAL_ROUTES.botRuntime(botId), {});
+  }
+  openTelegramConversation(
+    req: OpenTelegramConversationRequest,
+  ): Promise<OpenTelegramConversationResponse> {
+    return this.send("POST", TELEGRAM_INTERNAL_ROUTES.openConversation, req);
+  }
+  shareTelegramContact(
+    callId: string,
+    req: ShareTelegramContactRequest,
+  ): Promise<ShareTelegramContactResponse> {
+    return this.send("POST", TELEGRAM_INTERNAL_ROUTES.shareContact(callId), req);
+  }
+  sweepTelegramConversations(idleMinutes: number): Promise<{ closed: number }> {
+    return this.send("POST", TELEGRAM_INTERNAL_ROUTES.sweep, { idleMinutes });
   }
 }

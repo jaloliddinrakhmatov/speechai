@@ -72,6 +72,9 @@ catalog:
   ws: ^8.18.3
   "@types/ws": ^8.18.1
 
+  # --- AI providers (post-call analysis, jobs-worker) ---
+  "@anthropic-ai/sdk": ^1.22.0
+
   # --- Validation / shared contracts ---
   zod: ^4.6.7
 

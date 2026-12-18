@@ -27,6 +27,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
       { href: "/dashboard/agents", label: "Agents", icon: <BotIcon /> },
       { href: "/dashboard/knowledge", label: "Knowledge", icon: <BookIcon /> },
       { href: "/dashboard/calls", label: "Calls", icon: <PhoneIcon /> },
+      { href: "/dashboard/reports", label: "Reports", icon: <ChartIcon /> },
       { href: "/dashboard/phone-numbers", label: "Phone numbers", icon: <HashIcon /> },
       { href: "/dashboard/wer", label: "Accuracy (WER)", icon: <WaveIcon /> },
     ],
@@ -84,7 +85,7 @@ export function DashboardSidebar({ onNavigate }: { onNavigate?: () => void }) {
           O
         </span>
         <span className="font-display text-[15px] font-semibold tracking-tight text-white">
-          Ovoz<span className="text-white/40">AI</span>
+          Speech<span className="text-white/40">AI</span>
         </span>
       </Link>
 
@@ -295,6 +296,9 @@ export function PhoneIcon() {
       {...S}
     />,
   );
+}
+export function ChartIcon() {
+  return base(<path d="M4 20V10M10 20V4M16 20v-7M21 20H3" {...S} />);
 }
 export function HashIcon() {
   return base(<path d="M4 9h16M4 15h16M10 3L8 21M16 3l-2 18" {...S} />);

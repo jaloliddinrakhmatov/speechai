@@ -12,6 +12,7 @@ describe("ComplianceService.eraseCustomer", () => {
     call: { findMany: vi.fn(), updateMany: vi.fn() },
     transcript: { findMany: vi.fn(), deleteMany: vi.fn() },
     transcriptTurn: { deleteMany: vi.fn() },
+    callAnalysis: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
     appointment: { findMany: vi.fn(), updateMany: vi.fn() },
     notification: { updateMany: vi.fn() },
   };
@@ -56,7 +57,7 @@ describe("ComplianceService.eraseCustomer", () => {
     });
     expect(tenant.call.updateMany.mock.calls[0]![0]).toMatchObject({
       where: { id: { in: ["linked-call", "unlinked-call"] } },
-      data: { fromE164: null, recordingObjectKey: null, customerId: null },
+      data: { fromE164: null, recordingObjectKey: null, customerId: null, externalRef: null },
     });
     expect(storage.delete).toHaveBeenCalledWith("rec/1.wav");
     expect(result.redactedCalls).toBe(2);

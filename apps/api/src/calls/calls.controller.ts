@@ -1,7 +1,8 @@
-import { Controller, Get, Param, Query } from "@nestjs/common";
+import { Controller, Get, HttpCode, Param, Post, Query } from "@nestjs/common";
 import {
   callListQuerySchema,
   paginationQuerySchema,
+  type CallAnalysisRerunResponse,
   type CallDto,
   type CallListQuery,
   type PaginationQuery,
@@ -10,11 +11,17 @@ import {
 } from "@ovozai/contracts";
 import { Roles } from "../common/roles.decorator";
 import { ZodValidationPipe } from "../common/zod-validation.pipe";
+import { CurrentPrincipal } from "../common/current-principal.decorator";
+import type { UserPrincipal } from "../common/principal.types";
+import { CallAnalysisService } from "./call-analysis.service";
 import { CallsService } from "./calls.service";
 
 @Controller("calls")
 export class CallsController {
-  constructor(private readonly calls: CallsService) {}
+  constructor(
+    private readonly calls: CallsService,
+    private readonly analysis: CallAnalysisService,
+  ) {}
 
   @Get()
   @Roles("VIEWER")
@@ -41,6 +48,17 @@ export class CallsController {
   @Roles("ADMIN")
   getRecording(@Param("id") id: string): Promise<RecordingUrlResponse> {
     return this.calls.getRecording(id);
+  }
+
+  /** Re-run the post-call AI analysis (queues a forced job). */
+  @Post(":id/analysis")
+  @HttpCode(202)
+  @Roles("MEMBER")
+  rerunAnalysis(
+    @CurrentPrincipal() principal: UserPrincipal,
+    @Param("id") id: string,
+  ): Promise<CallAnalysisRerunResponse> {
+    return this.analysis.rerun(principal.organizationId as string, id);
   }
 
   @Get(":id")

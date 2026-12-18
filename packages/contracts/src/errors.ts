@@ -14,6 +14,7 @@ export const ERROR_CODES = {
   unprocessableEntity: "unprocessable_entity",
   validationFailed: "validation_failed",
   rateLimited: "rate_limited",
+  quotaExceeded: "quota_exceeded",
   payloadTooLarge: "payload_too_large",
   unsupportedMediaType: "unsupported_media_type",
   dependencyUnavailable: "dependency_unavailable",

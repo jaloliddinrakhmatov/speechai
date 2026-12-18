@@ -1,6 +1,7 @@
 import { Body, Controller, Get, HttpCode, Post, Req } from "@nestjs/common";
 import {
   createSubscriptionRequestSchema,
+  type CallMinutesQuota,
   type CreateSubscriptionRequest,
   type PlanDto,
   type SubscriptionDto,
@@ -12,10 +13,14 @@ import { ZodValidationPipe } from "../common/zod-validation.pipe";
 import { requestContextFrom } from "../common/request-context";
 import type { RequestWithContext, UserPrincipal } from "../common/principal.types";
 import { BillingService } from "./billing.service";
+import { PlanLimitsService } from "./plan-limits.service";
 
 @Controller("billing")
 export class BillingController {
-  constructor(private readonly billing: BillingService) {}
+  constructor(
+    private readonly billing: BillingService,
+    private readonly planLimits: PlanLimitsService,
+  ) {}
 
   @Get("plans")
   @Roles("VIEWER")
@@ -43,6 +48,13 @@ export class BillingController {
   @Roles("ADMIN")
   usage(): Promise<UsageSummaryResponse> {
     return this.billing.usage();
+  }
+
+  /** Monthly call-minute quota: used / limit / reset date (VIEWER+; null limit = unlimited). */
+  @Get("quota")
+  @Roles("VIEWER")
+  quota(@CurrentPrincipal() principal: UserPrincipal): Promise<CallMinutesQuota> {
+    return this.planLimits.getCallMinutesQuota(principal.organizationId as string);
   }
 
   @Post("usage/rollup")

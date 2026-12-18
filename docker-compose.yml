@@ -1,6 +1,6 @@
 name: ovozai
 
-# Local development infrastructure for OvozAI — Phase 1.
+# Local development infrastructure for SpeechAI — Phase 1.
 # Brings up PostgreSQL and Redis. Object storage (MinIO) and LiveKit
 # are added in later phases (see commented blocks at the bottom).
 #

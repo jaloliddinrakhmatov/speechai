@@ -42,6 +42,9 @@ const TENANT_SCOPED = new Set<string>([
   "Integration",
   "Notification",
   "UsageRollup",
+  "CallAnalysis",
+  "TelegramConnection",
+  "TelegramBot",
 ]);
 const SOFT_DELETE_MODELS = new Set<string>([
   "ApiKey",

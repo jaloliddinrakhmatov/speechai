@@ -1,7 +1,7 @@
 # Infrastructure
 
 This directory holds infrastructure-as-code and operational configuration for
-OvozAI. In **Phase 1** local development runs entirely from the root
+SpeechAI. In **Phase 1** local development runs entirely from the root
 [`docker-compose.yml`](../docker-compose.yml) (PostgreSQL + Redis), so this
 directory is intentionally mostly empty for now.
 

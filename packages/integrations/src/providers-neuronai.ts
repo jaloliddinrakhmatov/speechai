@@ -1,6 +1,6 @@
 import type { AudioChunk } from "./types";
 import type { TtsOptions, TtsProvider } from "./tts";
-import type { SttOptions, SttProvider, SttResult } from "./stt";
+import { sttUploadFormat, type SttOptions, type SttProvider, type SttResult } from "./stt";
 
 /**
  * NeuronAI native Uzbek text-to-speech (my.neuronai.uz). NOT OpenAI-compatible —
@@ -80,10 +80,7 @@ export class NeuronAiSttProvider implements SttProvider {
     }
     if (parts.length === 0) return;
 
-    const { type, filename } =
-      encoding === "opus"
-        ? { type: "audio/webm", filename: "audio.webm" }
-        : { type: "audio/wav", filename: "audio.wav" };
+    const { type, filename } = sttUploadFormat(encoding);
     const base = (this.config.baseUrl ?? DEFAULT_BASE).replace(/\/$/, "");
     const form = new FormData();
     form.set("file", new Blob(parts, { type }), filename);

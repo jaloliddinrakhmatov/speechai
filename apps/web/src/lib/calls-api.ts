@@ -1,10 +1,12 @@
 import {
   API_ROUTES,
+  callAnalysisRerunResponseSchema,
   callDtoSchema,
   callEventDtoSchema,
   paginated,
   recordingUrlResponseSchema,
   transcriptDtoSchema,
+  type CallAnalysisRerunResponse,
   type CallDirection,
   type CallDto,
   type CallEventDto,
@@ -97,4 +99,10 @@ export async function getCallTranscript(callId: string): Promise<TranscriptDto |
 export async function getCallRecording(callId: string): Promise<RecordingUrlResponse> {
   const data = await apiFetch(API_ROUTES.calls.recording(callId));
   return recordingUrlResponseSchema.parse(data);
+}
+
+/** `POST /calls/:id/analysis` — re-run the post-call AI analysis (MEMBER+). */
+export async function rerunCallAnalysis(callId: string): Promise<CallAnalysisRerunResponse> {
+  const data = await apiFetch(API_ROUTES.calls.analysis(callId), { method: "POST" });
+  return callAnalysisRerunResponseSchema.parse(data);
 }

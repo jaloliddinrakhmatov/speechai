@@ -10,7 +10,7 @@ import type {
   TranscriptDto,
 } from "@ovozai/contracts";
 import { Problems } from "../common/problem.exception";
-import { toCallDto, toCallEventDto, toTranscriptDto } from "../common/mappers";
+import { toCallAnalysisDto, toCallDto, toCallEventDto, toTranscriptDto } from "../common/mappers";
 import { PrismaService } from "../prisma/prisma.service";
 import { STORAGE_PROVIDER } from "./storage.provider";
 
@@ -41,6 +41,9 @@ export class CallsService {
     const take = query.limit;
     const rows = await this.prisma.tenant.call.findMany({
       where,
+      include: {
+        analysis: { select: { status: true, sentiment: true, outcome: true, qualityScore: true } },
+      },
       orderBy: [{ startedAt: "desc" }, { id: "desc" }],
       take: take + 1,
       ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
@@ -48,13 +51,28 @@ export class CallsService {
     const hasNextPage = rows.length > take;
     const page = hasNextPage ? rows.slice(0, take) : rows;
     return {
-      data: page.map(toCallDto),
-      pageInfo: { nextCursor: hasNextPage ? (page[page.length - 1]?.id ?? null) : null, hasNextPage },
+      data: page.map(({ analysis, ...call }) => toCallDto(call, analysis)),
+      pageInfo: {
+        nextCursor: hasNextPage ? (page[page.length - 1]?.id ?? null) : null,
+        hasNextPage,
+      },
     };
   }
 
+  /** Call detail, including the full post-call AI analysis (null until queued). */
   async get(id: string): Promise<CallDto> {
-    return toCallDto(await this.load(id));
+    const call = await this.prisma.tenant.call.findFirst({
+      where: { id },
+      include: { analysis: true },
+    });
+    if (!call) {
+      throw Problems.notFound("Call not found.");
+    }
+    const { analysis, ...rest } = call;
+    return {
+      ...toCallDto(rest, analysis),
+      analysis: analysis ? toCallAnalysisDto(analysis) : null,
+    };
   }
 
   async listEvents(id: string, query: PaginationQuery): Promise<Page<CallEventDto>> {
@@ -70,7 +88,10 @@ export class CallsService {
     const page = hasNextPage ? rows.slice(0, take) : rows;
     return {
       data: page.map(toCallEventDto),
-      pageInfo: { nextCursor: hasNextPage ? (page[page.length - 1]?.id ?? null) : null, hasNextPage },
+      pageInfo: {
+        nextCursor: hasNextPage ? (page[page.length - 1]?.id ?? null) : null,
+        hasNextPage,
+      },
     };
   }
 

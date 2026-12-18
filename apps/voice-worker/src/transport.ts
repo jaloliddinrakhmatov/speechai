@@ -25,9 +25,14 @@ export interface AudioTransport {
    * Play the agent's audio to the caller. The caller may barge in: the transport
    * aborts `controller` and resolves with `bargedIn: true`, stopping synthesis.
    */
-  playAgentAudio(audio: AsyncIterable<AudioChunk>, controller: AbortController): Promise<PlaybackResult>;
+  playAgentAudio(
+    audio: AsyncIterable<AudioChunk>,
+    controller: AbortController,
+  ): Promise<PlaybackResult>;
   /** Fallback when synthesis fails: ask the client to speak the text itself. */
   speakTextFallback?(text: string): void;
+  /** Why `nextCallerTurn` returned null (e.g. "idle_timeout"); default "caller_hangup". */
+  endReason?(): string | undefined;
   close(): Promise<void>;
 }
 

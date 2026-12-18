@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test.describe("OvozAI landing page", () => {
+test.describe("SpeechAI landing page", () => {
   test("renders the wordmark, hero, and backend status pill", async ({
     page,
   }) => {
@@ -8,7 +8,7 @@ test.describe("OvozAI landing page", () => {
 
     // Wordmark in the header.
     await expect(
-      page.getByRole("banner").getByText("OvozAI"),
+      page.getByRole("banner").getByText("SpeechAI"),
     ).toBeVisible();
 
     // Hero headline.

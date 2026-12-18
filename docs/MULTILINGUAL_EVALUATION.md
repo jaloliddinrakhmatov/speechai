@@ -1,8 +1,8 @@
-# OvozAI — Multilingual Voice Provider Evaluation (Uzbek / Russian / English)
+# SpeechAI — Multilingual Voice Provider Evaluation (Uzbek / Russian / English)
 
 > **Status:** Research + framework · **Last updated:** 2026-10-22 · Owner: Voice team
 >
-> This document (1) recommends the real STT / LLM / TTS providers for OvozAI's
+> This document (1) recommends the real STT / LLM / TTS providers for SpeechAI's
 > target market and (2) defines a **reproducible evaluation framework** so provider
 > choices are driven by measured numbers, not vibes. **No accuracy numbers are
 > fabricated here** — the results tables are intentionally empty and filled only by

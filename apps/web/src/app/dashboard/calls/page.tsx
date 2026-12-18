@@ -16,6 +16,8 @@ import { formatDateTime, formatDuration, localInputToIso } from "@/lib/datetime"
 import { FormField } from "@/components/form-field";
 import { SelectField } from "@/components/select-field";
 import { CallStatusBadge } from "@/components/call-status-badge";
+import { ChannelBadge, callTitle } from "@/components/channel-badge";
+import { OutcomeBadge, QualityScore, SentimentBadge } from "@/components/call-analysis-badges";
 
 const STATUSES: readonly CallStatus[] = callStatusSchema.options;
 const DIRECTIONS: readonly CallDirection[] = callDirectionSchema.options;
@@ -30,14 +32,21 @@ function CallRow({ call }: { call: CallDto }) {
           href={`/dashboard/calls/${call.id}`}
           className="font-medium underline-offset-2 hover:underline"
         >
-          {call.fromE164 ?? "Unknown"} → {call.toE164 ?? "Unknown"}
+          {callTitle(call)}
         </Link>
         <span className="text-xs text-muted-foreground">
           {call.direction} · {call.language} · {formatDateTime(call.startedAt)} ·{" "}
           {formatDuration(call.durationSec)}
         </span>
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        {call.outcome ? <OutcomeBadge outcome={call.outcome} /> : null}
+        {call.sentiment ? <SentimentBadge sentiment={call.sentiment} /> : null}
+        {typeof call.qualityScore === "number" ? <QualityScore score={call.qualityScore} /> : null}
+        {call.analysisStatus === "PENDING" ? (
+          <span className="text-xs text-muted-foreground">Analysing…</span>
+        ) : null}
+        <ChannelBadge channel={call.channel} />
         <CallStatusBadge status={call.status} />
         <Link
           href={`/dashboard/calls/${call.id}`}

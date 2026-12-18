@@ -1,9 +1,19 @@
 import { z } from "zod";
 import { languageSchema } from "./agent";
+import {
+  callAnalysisDtoSchema,
+  callAnalysisStatusSchema,
+  callOutcomeSchema,
+  callSentimentSchema,
+} from "./call-analysis";
 import { paginationQuerySchema } from "./pagination";
 
 export const callDirectionSchema = z.enum(["INBOUND", "OUTBOUND"]);
 export type CallDirection = z.infer<typeof callDirectionSchema>;
+
+/** VOICE = phone/browser call; TELEGRAM = a chat on the org's own Telegram bot. */
+export const callChannelSchema = z.enum(["VOICE", "TELEGRAM"]);
+export type CallChannel = z.infer<typeof callChannelSchema>;
 
 export const callStatusSchema = z.enum([
   "QUEUED",
@@ -45,8 +55,17 @@ export const callDtoSchema = z.object({
   phoneNumberId: z.uuid().nullable(),
   transferredTo: z.string().nullable(),
   externalRef: z.string().nullable(),
+  /** Conversation channel; absent on payloads from before the Telegram receptionist. */
+  channel: callChannelSchema.optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
+  /** Post-call AI analysis headline fields (list + detail); null until analysed. */
+  analysisStatus: callAnalysisStatusSchema.nullish(),
+  sentiment: callSentimentSchema.nullish(),
+  outcome: callOutcomeSchema.nullish(),
+  qualityScore: z.number().int().nullish(),
+  /** Full analysis — only on `GET /calls/:id`. */
+  analysis: callAnalysisDtoSchema.nullish(),
 });
 export type CallDto = z.infer<typeof callDtoSchema>;
 

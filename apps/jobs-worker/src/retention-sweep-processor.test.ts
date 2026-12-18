@@ -44,6 +44,7 @@ describe("processRetentionSweepJob", () => {
       call: { findMany: callFindMany, updateMany: callUpdateMany },
       transcript: { findMany: transcriptFindMany, deleteMany: transcriptDeleteMany },
       transcriptTurn: { deleteMany: transcriptTurnDeleteMany },
+      callAnalysis: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
     } as unknown as PrismaClient;
 
     const result = await processRetentionSweepJob(
@@ -111,6 +112,7 @@ describe("processRetentionSweepJob", () => {
       call: { findMany: callFindMany, updateMany: vi.fn() },
       transcript: { findMany: vi.fn(), deleteMany: vi.fn() },
       transcriptTurn: { deleteMany: vi.fn() },
+      callAnalysis: { deleteMany: vi.fn() },
     } as unknown as PrismaClient;
 
     const result = await processRetentionSweepJob(

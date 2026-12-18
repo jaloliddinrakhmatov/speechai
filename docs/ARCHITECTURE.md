@@ -1,8 +1,8 @@
-# OvozAI — System Architecture
+# SpeechAI — System Architecture
 
 > **Status:** Living document · **Last updated:** 2026-10-21 · **Current phase:** Phase 1 (Development foundation)
 
-OvozAI is a production-grade, multi-tenant, AI-powered **Voice Receptionist SaaS** for businesses in Uzbekistan. Businesses configure AI voice agents that answer inbound phone calls, converse in **Uzbek, Russian, and English**, answer customer questions from a knowledge base, book appointments, and transfer calls to human staff. The platform is built as a **modular monolith** control plane (NestJS) surrounded by two independently deployable workers — a **real-time voice worker** (a LiveKit agent process) and an **async background jobs worker** (BullMQ) — all sharing code through a Turborepo + pnpm monorepo. This document describes the system's structure, boundaries, cross-cutting concerns, deployment topology, risks, and the key architecture decisions behind it.
+SpeechAI is a production-grade, multi-tenant, AI-powered **Voice Receptionist SaaS** for businesses in Uzbekistan. Businesses configure AI voice agents that answer inbound phone calls, converse in **Uzbek, Russian, and English**, answer customer questions from a knowledge base, book appointments, and transfer calls to human staff. The platform is built as a **modular monolith** control plane (NestJS) surrounded by two independently deployable workers — a **real-time voice worker** (a LiveKit agent process) and an **async background jobs worker** (BullMQ) — all sharing code through a Turborepo + pnpm monorepo. This document describes the system's structure, boundaries, cross-cutting concerns, deployment topology, risks, and the key architecture decisions behind it.
 
 Related documents:
 
@@ -17,7 +17,7 @@ Related documents:
 
 ## 1. Overview & Goals
 
-OvozAI replaces or augments a business's front-desk phone line with an AI agent that is always available, multilingual, and grounded in the business's own information. The architectural goals, in priority order:
+SpeechAI replaces or augments a business's front-desk phone line with an AI agent that is always available, multilingual, and grounded in the business's own information. The architectural goals, in priority order:
 
 1. **Ship vertical slices fast** with a small team — favour one deployable backend and shared code over premature service sprawl.
 2. **Isolate the real-time media path** so that latency-sensitive voice sessions never compete with, or are destabilised by, the request/response control plane.
@@ -46,7 +46,7 @@ flowchart LR
   caller([Phone caller]):::actor
   staff([Human staff]):::actor
 
-  subgraph OvozAI[OvozAI Platform]
+  subgraph SpeechAI[SpeechAI Platform]
     web[apps/web\nNext.js dashboard]
     api[apps/api\nNestJS control plane]
     vw[apps/voice-worker\nLiveKit agent]
@@ -400,7 +400,7 @@ Each ADR records **Context / Decision / Consequences**. ADRs are immutable once 
 
 ### ADR-002 — Pin Prisma to 7.10.1 (stable, not the RC `latest`)
 
-- **Context.** npm's `latest` tag for Prisma currently resolves to `8.0.0-rc.24`, a **release candidate**. OvozAI is a production data foundation.
+- **Context.** npm's `latest` tag for Prisma currently resolves to `8.0.0-rc.24`, a **release candidate**. SpeechAI is a production data foundation.
 - **Decision.** Pin Prisma to the stable **7.10.1**.
 - **Consequences.** We trade the newest Prisma 8 features for a production-grade, supported baseline and predictable migrations. Revisit once Prisma 8 reaches a stable GA and is validated against our schema and the `organizationId` client extension.
 

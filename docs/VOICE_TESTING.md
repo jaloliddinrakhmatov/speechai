@@ -1,8 +1,8 @@
-# OvozAI — Voice Testing (Browser "Test Agent")
+# SpeechAI — Voice Testing (Browser "Test Agent")
 
 > **Status:** real-voice phase · **Last updated:** 2026-10-22
 >
-> How to have a real, two-way conversation with an OvozAI agent **in the browser**,
+> How to have a real, two-way conversation with an SpeechAI agent **in the browser**,
 > through the live pipeline (STT → LLM → TTS), and how to verify it. This is the
 > **browser Test-Agent** path; real phone (SIP) calling is [`SIP_INTEGRATION.md`](./SIP_INTEGRATION.md),
 > and provider/accuracy work is [`MULTILINGUAL_EVALUATION.md`](./MULTILINGUAL_EVALUATION.md).
@@ -19,6 +19,7 @@
 | **Real LLM** (Groq *or* NeuronAI, Uzbek) | ✅ with an API key (§5) |
 | **Microphone speech-to-text** (browser Web Speech, Chrome) | ✅ free, in-browser |
 | **Native Uzbek voice** (NeuronAI TTS, streamed to the browser) | ✅ with a NeuronAI key (§5) |
+| **ElevenLabs voice + Scribe STT** (`eleven_v4_turbo` TTS accepts Uzbek) | ✅ wired + unit-tested; Uzbek TTS live-verified on `eleven_v4_turbo`; needs an ElevenLabs key (§5) |
 | **Free spoken replies** (browser Web Speech TTS) | ✅ fallback when no TTS provider |
 | Call record + transcript in the dashboard | ✅ |
 
@@ -126,6 +127,36 @@ WAV and streams it to the browser to play (replacing the browser voice).
 > `gemma` — a common setup is **Groq LLM + NeuronAI TTS** (per-modality keys).
 > For STT quality, add a server STT provider later. See
 > [`MULTILINGUAL_EVALUATION.md`](./MULTILINGUAL_EVALUATION.md).
+
+### ElevenLabs voice + speech-to-text (alternative to NeuronAI)
+
+`VOICE_STT_PROVIDER=elevenlabs` / `VOICE_TTS_PROVIDER=elevenlabs` use ElevenLabs
+(`packages/integrations/src/providers-elevenlabs.ts`). Mix freely with the other
+providers, e.g. NeuronAI STT + ElevenLabs TTS, or ElevenLabs for both + Groq LLM.
+
+```
+# TTS: WAV 24 kHz, streamed to the browser like NeuronAI's audio
+ELEVENLABS_API_KEY=sk_...           # elevenlabs.io → Developers → API keys; one key
+                                    # for STT + TTS (VOICE_STT/TTS_API_KEY override it)
+VOICE_TTS_PROVIDER=elevenlabs
+VOICE_TTS_VOICE_ID=uz:<id>,en:<id>  # required: one voice id, or one per language
+                                    # (unlisted language → `*:<id>` default, else the first)
+VOICE_TTS_MODEL=eleven_v4_turbo     # default (real-time). Live-verified to accept
+                                    # language_code "uz" (as does eleven_v4); eleven_v3 /
+                                    # eleven_v3_conversational return 400 unsupported_language
+                                    # (the worker then retries without language_code)
+# STT: Scribe (browser mic webm/opus or wav)
+VOICE_STT_PROVIDER=elevenlabs
+VOICE_STT_MODEL=scribe_v2           # default
+# Optional data-residency host, e.g. https://api.eu.residency.elevenlabs.io
+# VOICE_TTS_BASE_URL= / VOICE_STT_BASE_URL=
+```
+
+Unlike NeuronAI, `VOICE_TTS_MODEL` is the **model** and the voice is a separate
+`VOICE_TTS_VOICE_ID`. The worker sends the caller's language as `language_code`
+each turn, and maps Scribe's ISO 639-3 codes (`uzb`) back to `uz`. ElevenLabs bills
+TTS per character and STT per audio second; there is no fallback on errors other
+than the existing one (a TTS failure falls back to the browser voice).
 
 ## 6. Troubleshooting
 

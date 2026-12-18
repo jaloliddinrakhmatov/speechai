@@ -52,8 +52,7 @@ export const API_ROUTES = {
   memberships: {
     root: `${API_BASE_PATH}/memberships`,
     invites: `${API_BASE_PATH}/memberships/invites`,
-    acceptInvite: (token: string): string =>
-      `${API_BASE_PATH}/memberships/invites/${token}/accept`,
+    acceptInvite: (token: string): string => `${API_BASE_PATH}/memberships/invites/${token}/accept`,
     revokeInvite: (id: string): string => `${API_BASE_PATH}/memberships/invites/${id}`,
     byId: (id: string): string => `${API_BASE_PATH}/memberships/${id}`,
   },
@@ -92,6 +91,7 @@ export const API_ROUTES = {
     events: (id: string): string => `${API_BASE_PATH}/calls/${id}/events`,
     transcript: (id: string): string => `${API_BASE_PATH}/calls/${id}/transcript`,
     recording: (id: string): string => `${API_BASE_PATH}/calls/${id}/recording`,
+    analysis: (id: string): string => `${API_BASE_PATH}/calls/${id}/analysis`,
   },
   phoneNumbers: {
     root: `${API_BASE_PATH}/phone-numbers`,
@@ -109,6 +109,14 @@ export const API_ROUTES = {
     plans: `${API_BASE_PATH}/billing/plans`,
     subscription: `${API_BASE_PATH}/billing/subscription`,
     usage: `${API_BASE_PATH}/billing/usage`,
+    quota: `${API_BASE_PATH}/billing/quota`,
+  },
+  reports: {
+    overview: `${API_BASE_PATH}/reports/overview`,
+  },
+  /** Unauthenticated, aggregate-only endpoints (landing page). */
+  public: {
+    stats: `${API_BASE_PATH}/public/stats`,
   },
   integrations: {
     root: `${API_BASE_PATH}/integrations`,
@@ -117,6 +125,10 @@ export const API_ROUTES = {
   },
   notifications: {
     root: `${API_BASE_PATH}/notifications`,
+    telegram: `${API_BASE_PATH}/notifications/telegram`,
+    telegramLink: `${API_BASE_PATH}/notifications/telegram/link`,
+    telegramVerify: `${API_BASE_PATH}/notifications/telegram/verify`,
+    telegramTest: `${API_BASE_PATH}/notifications/telegram/test`,
   },
   compliance: {
     retention: `${API_BASE_PATH}/compliance/retention`,

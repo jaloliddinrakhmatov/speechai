@@ -1,4 +1,4 @@
-# OvozAI — Production Readiness Assessment
+# SpeechAI — Production Readiness Assessment
 
 > **Date:** 2026-10-22 · **Auditor:** architecture/QA pass · **Verdict:** **NOT production-ready**
 > for a real phone pilot yet — strong application core, but deployment infrastructure, real

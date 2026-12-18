@@ -94,7 +94,14 @@ async function main(): Promise<void> {
   try {
     // Platform plan catalog (safe in all environments, including production).
     const plans = [
-      { code: "free", name: "Free", priceCents: 0, limits: { maxAgents: 1, includedMinutes: 100 } },
+      // `callMinutesQuota` is a HARD monthly cap (calls/test sessions are refused
+      // once used, see PlanLimitsService); plans without it are unlimited.
+      {
+        code: "free",
+        name: "Free",
+        priceCents: 0,
+        limits: { maxAgents: 1, includedMinutes: 60, callMinutesQuota: 60 },
+      },
       {
         code: "starter",
         name: "Starter",

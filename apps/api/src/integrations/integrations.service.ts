@@ -249,8 +249,8 @@ export class IntegrationsService {
             startsAt: input.startsAt,
             endsAt: input.endsAt,
             description: input.customerName
-              ? `Booked for ${input.customerName} via OvozAI`
-              : "Booked via OvozAI",
+              ? `Booked for ${input.customerName} via SpeechAI`
+              : "Booked via SpeechAI",
             timezone: "Asia/Tashkent",
           },
         });

@@ -1,11 +1,11 @@
 import { expect, test } from "@playwright/test";
 
-test.describe("OvozAI auth pages", () => {
+test.describe("SpeechAI auth pages", () => {
   test("renders the login form without a backend", async ({ page }) => {
     await page.goto("/login");
 
     await expect(
-      page.getByRole("heading", { name: /sign in to ovozai/i, level: 3 }),
+      page.getByRole("heading", { name: /sign in to speechai/i, level: 3 }),
     ).toBeVisible();
 
     await expect(page.getByLabel("Email")).toBeVisible();

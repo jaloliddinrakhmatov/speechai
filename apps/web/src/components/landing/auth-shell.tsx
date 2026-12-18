@@ -42,7 +42,7 @@ export function AuthShell({
             O
           </span>
           <span className="text-lg font-semibold tracking-tight">
-            Ovoz<span className="text-white/50">AI</span>
+            Speech<span className="text-white/50">AI</span>
           </span>
         </Link>
 

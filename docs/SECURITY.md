@@ -1,6 +1,6 @@
-# OvozAI — Security
+# SpeechAI — Security
 
-> Security architecture, threat model, and controls for the OvozAI multi-tenant AI Voice
+> Security architecture, threat model, and controls for the SpeechAI multi-tenant AI Voice
 > Receptionist SaaS. Security and privacy are product requirements, not add-ons: calls carry
 > sensitive PII and Uzbek data-localization law is a hard architectural constraint.
 
@@ -34,7 +34,7 @@
 
 - **Customers' staff** — OWNER/ADMIN/MEMBER/VIEWER of a tenant organization (see §3).
 - **Callers** — the public dialing in; untrusted input source (audio, DTMF).
-- **OvozAI operators** — staff/SRE; privileged, must be least-privilege and audited.
+- **SpeechAI operators** — staff/SRE; privileged, must be least-privilege and audited.
 - **Attackers** — external (credential stuffing, SSRF, toll-fraud), malicious tenants (cross-tenant
   access attempts), and compromised provider/supply-chain paths.
 
@@ -193,7 +193,7 @@ depth:
 
 ## 7. Uzbekistan compliance
 
-OvozAI processes personal data of Uzbek citizens, which makes the Uzbekistan Law **"On Personal
+SpeechAI processes personal data of Uzbek citizens, which makes the Uzbekistan Law **"On Personal
 Data" (No. ZRU-547)** a **hard architectural constraint**, not a policy footnote.
 
 ### 7.1 Data localization (hard constraint)

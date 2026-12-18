@@ -3,7 +3,9 @@ import type { LlmProvider } from "./llm";
 import type { TtsProvider } from "./tts";
 import { LocalRuleLlmProvider, LocalSttProvider, LocalTtsProvider } from "./providers-local";
 import { OpenAiLlmProvider, OpenAiSttProvider, OpenAiTtsProvider } from "./providers-openai";
+import { AnthropicLlmProvider, type AnthropicEffort } from "./providers-anthropic";
 import { NeuronAiSttProvider, NeuronAiTtsProvider } from "./providers-neuronai";
+import { ElevenLabsSttProvider, ElevenLabsTtsProvider } from "./providers-elevenlabs";
 
 export interface VoiceProviders {
   stt: SttProvider;
@@ -12,9 +14,11 @@ export interface VoiceProviders {
 }
 
 type Modality = "local" | "openai";
-/** STT and TTS additionally support NeuronAI's native (non-OpenAI) Uzbek voice. */
-type TtsModality = Modality | "neuronai";
-type SttModality = Modality | "neuronai";
+/** STT and TTS additionally support NeuronAI's native (non-OpenAI) Uzbek voice
+ *  and ElevenLabs (Scribe STT + eleven_v3 TTS, both list Uzbek). */
+export type TtsModality = Modality | "neuronai" | "elevenlabs";
+export type SttModality = Modality | "neuronai" | "elevenlabs";
+export type LlmModality = Modality | "anthropic";
 
 export interface VoiceProviderConfig {
   /** Default provider for all three modalities (back-compat). */
@@ -22,7 +26,7 @@ export interface VoiceProviderConfig {
   /** Per-modality overrides. Lets a deployment mix providers — e.g. a real
    *  OpenAI-compatible LLM (Groq/Gemini) with NeuronAI TTS + browser STT. */
   sttProvider?: SttModality;
-  llmProvider?: Modality;
+  llmProvider?: LlmModality;
   ttsProvider?: TtsModality;
   /** Shared credentials for the OpenAI-compatible adapters (OpenAI, Groq, …).
    *  Used as the fallback when a per-modality key/URL is not given. */
@@ -39,6 +43,10 @@ export interface VoiceProviderConfig {
   sttModel?: string;
   llmModel?: string;
   ttsModel?: string;
+  /** TTS voice id for providers that separate voice from model (ElevenLabs). */
+  ttsVoiceId?: string;
+  /** Claude effort for the agent LLM (`anthropic` only). Default "low". */
+  llmEffort?: AnthropicEffort;
 }
 
 /**
@@ -50,41 +58,69 @@ export interface VoiceProviderConfig {
 export function createVoiceProviders(config: VoiceProviderConfig = {}): VoiceProviders {
   const fallback = config.provider ?? "local";
   const sttKind: SttModality = config.sttProvider ?? fallback;
-  const llmKind = config.llmProvider ?? fallback;
+  const llmKind: LlmModality = config.llmProvider ?? fallback;
   const ttsKind: TtsModality = config.ttsProvider ?? fallback;
 
   // Resolve each modality's credentials, falling back to the shared key/URL.
   const cred = (modality: string, apiKey: string | undefined, baseUrl: string | undefined) => {
     const resolvedKey = apiKey ?? config.apiKey;
     if (!resolvedKey) {
-      throw new Error(`Voice ${modality} provider 'openai' requires an API key`);
+      throw new Error(`Voice ${modality} provider requires an API key`);
     }
     return { apiKey: resolvedKey, baseUrl: baseUrl ?? config.baseUrl };
   };
 
   return {
     stt:
-      sttKind === "neuronai"
-        ? new NeuronAiSttProvider({
+      sttKind === "elevenlabs"
+        ? new ElevenLabsSttProvider({
             apiKey: cred("STT", config.sttApiKey, config.sttBaseUrl).apiKey,
-            baseUrl: config.sttBaseUrl ?? config.baseUrl,
+            baseUrl: config.sttBaseUrl,
+            model: config.sttModel,
           })
-        : sttKind === "openai"
-          ? new OpenAiSttProvider({ ...cred("STT", config.sttApiKey, config.sttBaseUrl), model: config.sttModel })
-          : new LocalSttProvider(),
+        : sttKind === "neuronai"
+          ? new NeuronAiSttProvider({
+              apiKey: cred("STT", config.sttApiKey, config.sttBaseUrl).apiKey,
+              baseUrl: config.sttBaseUrl ?? config.baseUrl,
+            })
+          : sttKind === "openai"
+            ? new OpenAiSttProvider({
+                ...cred("STT", config.sttApiKey, config.sttBaseUrl),
+                model: config.sttModel,
+              })
+            : new LocalSttProvider(),
     llm:
-      llmKind === "openai"
-        ? new OpenAiLlmProvider({ ...cred("LLM", config.llmApiKey, config.llmBaseUrl), model: config.llmModel })
-        : new LocalRuleLlmProvider(),
-    tts:
-      ttsKind === "neuronai"
-        ? new NeuronAiTtsProvider({
-            apiKey: cred("TTS", config.ttsApiKey, config.ttsBaseUrl).apiKey,
-            baseUrl: config.ttsBaseUrl ?? config.baseUrl,
-            voiceId: config.ttsModel,
+      llmKind === "anthropic"
+        ? new AnthropicLlmProvider({
+            apiKey: cred("LLM", config.llmApiKey, undefined).apiKey,
+            model: config.llmModel,
+            effort: config.llmEffort,
           })
-        : ttsKind === "openai"
-          ? new OpenAiTtsProvider({ ...cred("TTS", config.ttsApiKey, config.ttsBaseUrl), model: config.ttsModel })
-          : new LocalTtsProvider(),
+        : llmKind === "openai"
+          ? new OpenAiLlmProvider({
+              ...cred("LLM", config.llmApiKey, config.llmBaseUrl),
+              model: config.llmModel,
+            })
+          : new LocalRuleLlmProvider(),
+    tts:
+      ttsKind === "elevenlabs"
+        ? new ElevenLabsTtsProvider({
+            apiKey: cred("TTS", config.ttsApiKey, config.ttsBaseUrl).apiKey,
+            baseUrl: config.ttsBaseUrl,
+            model: config.ttsModel,
+            voiceId: config.ttsVoiceId ?? "",
+          })
+        : ttsKind === "neuronai"
+          ? new NeuronAiTtsProvider({
+              apiKey: cred("TTS", config.ttsApiKey, config.ttsBaseUrl).apiKey,
+              baseUrl: config.ttsBaseUrl ?? config.baseUrl,
+              voiceId: config.ttsModel,
+            })
+          : ttsKind === "openai"
+            ? new OpenAiTtsProvider({
+                ...cred("TTS", config.ttsApiKey, config.ttsBaseUrl),
+                model: config.ttsModel,
+              })
+            : new LocalTtsProvider(),
   };
 }

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/tsconfig",
-  "display": "OvozAI Base",
+  "display": "SpeechAI Base",
   "compilerOptions": {
     "target": "ES2023",
     "lib": ["ES2023"],

@@ -29,6 +29,7 @@ import { formatDateTime } from "@/lib/datetime";
 import { FormField } from "@/components/form-field";
 import { SelectField } from "@/components/select-field";
 import { IntegrationStatusBadge } from "@/components/integration-status-badge";
+import { TelegramBotsCard } from "@/components/telegram-bots-card";
 
 const INTEGRATION_TYPES: readonly IntegrationType[] = integrationTypeSchema.options;
 
@@ -337,6 +338,8 @@ export default function IntegrationsPage() {
       ) : null}
 
       <GoogleCalendarCard integrations={integrations} onChanged={reload} />
+
+      <TelegramBotsCard />
 
       <ConnectIntegrationForm onCreated={reload} />
 

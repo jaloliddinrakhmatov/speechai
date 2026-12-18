@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// OvozAI — dependency-free HTTP load harness (Phase 7, docs/COMPLIANCE.md §6).
+// SpeechAI — dependency-free HTTP load harness (Phase 7, docs/COMPLIANCE.md §6).
 //
 // Drives a target endpoint at a fixed concurrency for a duration and reports
 // throughput + latency percentiles. Uses only Node built-ins (global fetch).
@@ -78,7 +78,7 @@ async function main() {
   const fmt = (n) => `${n.toFixed(1)}ms`;
 
   console.log("────────────────────────────────────────────");
-  console.log(` OvozAI load test`);
+  console.log(` SpeechAI load test`);
   console.log(` target      : ${args.method} ${args.url}`);
   console.log(` concurrency : ${args.concurrency}   duration: ${args.duration}s`);
   console.log("────────────────────────────────────────────");

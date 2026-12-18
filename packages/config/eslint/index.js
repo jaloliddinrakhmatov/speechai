@@ -4,7 +4,7 @@ import tseslint from "typescript-eslint";
 import eslintConfigPrettier from "eslint-config-prettier";
 
 /**
- * Shared flat ESLint config for all OvozAI packages (Node / TypeScript).
+ * Shared flat ESLint config for all SpeechAI packages (Node / TypeScript).
  * React/Next packages extend this via `@ovozai/config/eslint/react`.
  */
 export default tseslint.config(

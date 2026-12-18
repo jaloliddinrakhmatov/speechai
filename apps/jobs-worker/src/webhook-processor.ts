@@ -93,8 +93,8 @@ export async function processWebhookJob(
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "OvozAI-Signature": `t=${t},v1=${signature}`,
-        "OvozAI-Event": delivery.event,
+        "SpeechAI-Signature": `t=${t},v1=${signature}`,
+        "SpeechAI-Event": delivery.event,
       },
       body,
       // Never follow redirects: a 3xx could bounce the request to an internal

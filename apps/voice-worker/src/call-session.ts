@@ -16,6 +16,32 @@ import type { VoiceInternalClient } from "./internal-client";
 
 export type CallState = "ringing" | "greeting" | "listening" | "thinking" | "speaking" | "ended";
 
+/**
+ * Options that turn a CallSession into a text-chat conversation (the Telegram
+ * AI receptionist). Same LLM, tools and rules as a phone call; only the channel
+ * specifics differ — no consent announcement/recording, no CALL_MINUTES usage
+ * (a chat idles between messages), real-time transcript offsets, and an optional
+ * tool gate (e.g. "ask for the phone via a contact button before booking").
+ */
+export interface ChatChannelOptions {
+  /** Appended to the system prompt (describes the chat channel to the model). */
+  directive: string;
+  /** Skip the opening greeting (the customer opened with a question, or a resume). */
+  skipGreeting?: boolean;
+  /** Earlier turns replayed into the LLM context — resuming after a worker restart. */
+  history?: ReadonlyArray<{ role: "CALLER" | "AGENT"; text: string }>;
+  /** Epoch ms the conversation started; transcript `startMs` = real offset from it. */
+  startedAtMs?: number;
+  /** Runs before a tool; a returned string is given to the model as the tool's
+   *  result and the tool itself is NOT executed. */
+  gateTool?: (name: string, args: Record<string, unknown>) => Promise<string | undefined>;
+  /** Closing line when the agent ends the chat (`end_call`), in the chat's language. */
+  endText?: (language: Language) => string;
+  /** Reply when one turn fails (e.g. the LLM is rate-limited). When set, the
+   *  conversation stays open with its context instead of ending as FAILED. */
+  turnFailureText?: (language: Language) => string;
+}
+
 export interface CallSessionDeps {
   callId: string;
   organizationId: string;
@@ -30,6 +56,8 @@ export interface CallSessionDeps {
   maxCallerTurns?: number;
   /** Called for every finalized transcript turn (for live browser captions). */
   onTranscript?: (turn: { role: TranscriptRole; text: string; language: Language }) => void;
+  /** Text-chat mode (Telegram). Unset = a voice call (unchanged behavior). */
+  chat?: ChatChannelOptions;
   logger?: (message: string) => void;
 }
 
@@ -195,7 +223,50 @@ function nowContext(tz: string): string {
   } catch {
     when = new Date().toISOString();
   }
-  return `Current date and time: ${when} (timezone ${tz}). Resolve relative times like "today", "tomorrow", or "this Friday" against this, and always pass appointment times as full ISO 8601 timestamps.`;
+  return `Current date and time: ${when} (timezone ${tz}). Resolve relative times like "today", "tomorrow", or "this Friday" against this, and always pass appointment times as full ISO 8601 timestamps.\n${upcomingCalendar(tz)}`;
+}
+
+const WEEKDAYS: Record<string, { uz: string; ru: string }> = {
+  Mon: { uz: "Dushanba", ru: "понедельник" },
+  Tue: { uz: "Seshanba", ru: "вторник" },
+  Wed: { uz: "Chorshanba", ru: "среда" },
+  Thu: { uz: "Payshanba", ru: "четверг" },
+  Fri: { uz: "Juma", ru: "пятница" },
+  Sat: { uz: "Shanba", ru: "суббота" },
+  Sun: { uz: "Yakshanba", ru: "воскресенье" },
+};
+
+/**
+ * The next `days` dates with their weekday in English/Uzbek/Russian, in the
+ * booking timezone. Models are unreliable at weekday↔date arithmetic (e.g.
+ * calling Monday the 21st "Seshanba"); an explicit table grounds them.
+ * Exported for unit tests.
+ */
+export function upcomingCalendar(tz: string, now: Date = new Date(), days = 14): string {
+  let format: Intl.DateTimeFormat;
+  try {
+    format = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz,
+      weekday: "short",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+  } catch {
+    return "";
+  }
+  const rows: string[] = [];
+  for (let i = 0; i < days; i += 1) {
+    const parts = format.formatToParts(new Date(now.getTime() + i * 86_400_000));
+    const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+    const weekday = get("weekday");
+    const names = WEEKDAYS[weekday];
+    const label = i === 0 ? " (today)" : i === 1 ? " (tomorrow)" : "";
+    rows.push(
+      `${get("year")}-${get("month")}-${get("day")} ${weekday}${names ? ` / ${names.uz} / ${names.ru}` : ""}${label}`,
+    );
+  }
+  return `Calendar (use it for every weekday/date you mention or book; never compute weekdays yourself):\n${rows.join("\n")}`;
 }
 
 function langToCode(language: Language): "uz" | "ru" | "en" {
@@ -390,6 +461,8 @@ export class CallSession {
   private readonly transcriptLog: string[] = [];
   /** The caller's language right now — tracks mid-call switches, drives TTS. */
   private currentLanguage: Language;
+  /** Epoch ms of the latest transcript turn (a chat's active span ends here). */
+  private lastActivityAt = Date.now();
 
   constructor(private readonly deps: CallSessionDeps) {
     this.currentLanguage = deps.agent.defaultLanguage;
@@ -398,10 +471,17 @@ export class CallSession {
     // <think> block and often returns no answer. "/no_think" makes it reply
     // directly — far more reliable for short receptionist turns + tool calls.
     const noThink = (deps.llmModel ?? "").toLowerCase().includes("qwen") ? " /no_think" : "";
+    const channel = deps.chat ? `\n\n${deps.chat.directive}` : "";
     this.messages.push({
       role: "system",
-      content: `${deps.agent.systemPrompt}\n\n${STYLE_DIRECTIVE}\n\n${nowContext(tz)}${noThink}`,
+      content: `${deps.agent.systemPrompt}\n\n${STYLE_DIRECTIVE}${channel}\n\n${nowContext(tz)}${noThink}`,
     });
+    for (const turn of deps.chat?.history ?? []) {
+      this.messages.push({
+        role: turn.role === "CALLER" ? "user" : "assistant",
+        content: turn.text,
+      });
+    }
   }
 
   get currentState(): CallState {
@@ -428,32 +508,48 @@ export class CallSession {
   }
 
   private async converse(): Promise<void> {
-    const { internal, callId, agent } = this.deps;
+    const { internal, callId, agent, chat } = this.deps;
+    const resumed = Boolean(chat?.history?.length);
     await internal
-      .updateCall(callId, { status: "IN_PROGRESS", answeredAt: new Date().toISOString() })
+      .updateCall(
+        callId,
+        // A resumed chat keeps its original answeredAt.
+        resumed
+          ? { status: "IN_PROGRESS" }
+          : { status: "IN_PROGRESS", answeredAt: new Date().toISOString() },
+      )
       .catch((e) => this.warn(e));
-    await this.event("call.started", { agentId: agent.agentId });
+    await this.event(resumed ? "conversation.resumed" : "call.started", { agentId: agent.agentId });
 
-    // Greeting + recording-consent announcement (played fully). A played consent
-    // announcement is the lawful basis for recording (two-party consent).
-    this.state = "greeting";
-    this.recordingConsent = Boolean(agent.consentAnnouncement);
-    if (this.recordingConsent) {
-      await this.event("consent.captured", { method: "announcement" });
+    if (chat) {
+      // A chat is not recorded (there is no audio), so there is no consent line.
+      if (!chat.skipGreeting && agent.greeting) {
+        this.state = "greeting";
+        await this.reportTurn("AGENT", agent.greeting, this.turnStartMs(0), agent.defaultLanguage);
+        await this.speak(agent.greeting);
+      }
+    } else {
+      // Greeting + recording-consent announcement (played fully). A played consent
+      // announcement is the lawful basis for recording (two-party consent).
+      this.state = "greeting";
+      this.recordingConsent = Boolean(agent.consentAnnouncement);
+      if (this.recordingConsent) {
+        await this.event("consent.captured", { method: "announcement" });
+      }
+      const greeting = [agent.consentAnnouncement, agent.greeting].filter(Boolean).join(" ");
+      await this.reportTurn("AGENT", greeting, 0, agent.defaultLanguage);
+      await this.speak(greeting);
     }
-    const greeting = [agent.consentAnnouncement, agent.greeting].filter(Boolean).join(" ");
-    await this.reportTurn("AGENT", greeting, 0, agent.defaultLanguage);
-    await this.speak(greeting);
 
     this.state = "listening";
     for (;;) {
       const turn = await this.deps.transport.nextCallerTurn();
       if (!turn) {
-        this.endedReason = "caller_hangup";
+        this.endedReason = this.deps.transport.endReason?.() ?? "caller_hangup";
         break;
       }
       this.turnCount += 1;
-      const baseMs = this.turnCount * 2000;
+      const baseMs = this.turnStartMs(this.turnCount * 2000);
 
       // A turn may arrive already transcribed (type-to-talk, or browser-side
       // speech recognition) — then skip STT entirely. Otherwise run STT on audio.
@@ -470,7 +566,26 @@ export class CallSession {
       this.messages.push({ role: "user", content: text });
 
       this.state = "thinking";
-      const result = await this.think();
+      let result: ThinkResult;
+      const historyLength = this.messages.length;
+      try {
+        result = await this.think();
+      } catch (error) {
+        if (!chat?.turnFailureText) throw error;
+        // A chat survives one failed turn: drop any half-finished tool exchange
+        // (an unanswered tool_call would break the next request), keep the
+        // customer's message as context, apologize, and keep listening.
+        this.messages.length = historyLength;
+        const reason = error instanceof Error ? error.message : String(error);
+        this.warn(`turn failed (conversation kept open): ${reason}`);
+        await this.event("turn.failed", { reason: reason.slice(0, 300) });
+        const apology = chat.turnFailureText(this.currentLanguage);
+        await this.reportTurn("AGENT", apology, baseMs + 1000, this.currentLanguage);
+        this.state = "speaking";
+        await this.speak(apology);
+        this.state = "listening";
+        continue;
+      }
       await this.reportTurn("AGENT", result.text, baseMs + 1000, this.currentLanguage);
       this.messages.push({ role: "assistant", content: result.text });
 
@@ -509,6 +624,12 @@ export class CallSession {
       }
     }
     return { text: finalText.trim(), language: codeToLang(detected ?? hintLanguage) };
+  }
+
+  /** Transcript offset: real elapsed ms in a chat, the synthetic voice cadence otherwise. */
+  private turnStartMs(voiceMs: number): number {
+    const started = this.deps.chat?.startedAtMs;
+    return started ? Math.max(0, Date.now() - started) : voiceMs;
   }
 
   private async think(): Promise<ThinkResult> {
@@ -562,7 +683,13 @@ export class CallSession {
   private async runTool(call: LlmToolCall): Promise<ToolOutcome> {
     await this.event("tool.invoked", { name: call.name });
     try {
-      return await this.executeTool(call.name, safeJson(call.arguments));
+      const args = safeJson(call.arguments);
+      const gated = await this.deps.chat?.gateTool?.(call.name, args);
+      if (gated !== undefined) {
+        await this.event("tool.gated", { name: call.name });
+        return { text: gated };
+      }
+      return await this.executeTool(call.name, args);
     } catch (error) {
       // A tool failure (bad args, upstream error) must never end the call —
       // feed the model the failure so it recovers in words and keeps talking.
@@ -683,7 +810,12 @@ export class CallSession {
         };
       }
       case "end_call":
-        return { text: "Thank you for calling. Goodbye.", end: true, endStatus: "COMPLETED" };
+        return {
+          text:
+            this.deps.chat?.endText?.(this.currentLanguage) ?? "Thank you for calling. Goodbye.",
+          end: true,
+          endStatus: "COMPLETED",
+        };
       default:
         return { text: "I can't do that right now." };
     }
@@ -720,6 +852,7 @@ export class CallSession {
     language: Language,
   ): Promise<void> {
     this.transcriptLog.push(`${role}: ${text}`);
+    this.lastActivityAt = Date.now();
     this.deps.onTranscript?.({ role, text, language });
     await this.deps.internal
       .appendTranscriptTurn(this.deps.callId, {
@@ -741,7 +874,12 @@ export class CallSession {
   private async end(): Promise<void> {
     if (this.state === "ended") return;
     this.state = "ended";
-    const durationSec = Math.max(1, Math.round((Date.now() - this.startedAt) / 1000));
+    const chat = this.deps.chat;
+    // A chat's duration is its active span (first → last message), not the idle
+    // window that closed it.
+    const durationSec = chat
+      ? Math.max(1, Math.round((this.lastActivityAt - (chat.startedAtMs ?? this.startedAt)) / 1000))
+      : Math.max(1, Math.round((Date.now() - this.startedAt) / 1000));
 
     // Persist the recording (consent-gated). This is a transcript-text placeholder:
     // real call audio is captured at the LiveKit media layer (not wired here).
@@ -776,9 +914,13 @@ export class CallSession {
       reason: this.endedReason,
       disposition: this.endStatus,
     });
-    await this.deps.internal
-      .reportUsage(this.deps.callId, { metric: "CALL_MINUTES", quantity: durationSec / 60 })
-      .catch((e) => this.warn(e));
+    // Chats are metered per modality (LLM tokens here; STT seconds / TTS chars by
+    // the Telegram runner) — never call minutes for idle wall-clock time.
+    if (!chat) {
+      await this.deps.internal
+        .reportUsage(this.deps.callId, { metric: "CALL_MINUTES", quantity: durationSec / 60 })
+        .catch((e) => this.warn(e));
+    }
     if (this.llmTokenEstimate > 0) {
       await this.deps.internal
         .reportUsage(this.deps.callId, { metric: "LLM_TOKENS", quantity: this.llmTokenEstimate })

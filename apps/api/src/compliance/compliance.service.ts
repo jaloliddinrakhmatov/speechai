@@ -120,6 +120,8 @@ export class ComplianceService {
     let deletedTranscriptTurns = 0;
     let deletedTranscripts = 0;
     if (callIds.length > 0) {
+      // The AI analysis is transcript-derived (summary, caller name) → erase it too.
+      await this.prisma.tenant.callAnalysis.deleteMany({ where: { callId: { in: callIds } } });
       const transcripts = await this.prisma.tenant.transcript.findMany({
         where: { callId: { in: callIds } },
         select: { id: true },
@@ -156,7 +158,7 @@ export class ComplianceService {
       redactedCalls = (
         await this.prisma.tenant.call.updateMany({
           where: { id: { in: callIds } },
-          data: { fromE164: null, recordingObjectKey: null, customerId: null },
+          data: { fromE164: null, recordingObjectKey: null, customerId: null, externalRef: null },
         })
       ).count;
     }
@@ -199,6 +201,9 @@ export class ComplianceService {
         notes: null,
         tags: [],
         lastContactedAt: null,
+        // Telegram identity (AI-receptionist chats) is personal data too.
+        telegramUserId: null,
+        telegramUsername: null,
         deletedAt: new Date(),
       },
     });

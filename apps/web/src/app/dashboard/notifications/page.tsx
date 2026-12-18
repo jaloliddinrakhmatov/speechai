@@ -21,6 +21,7 @@ import { formatDateTime } from "@/lib/datetime";
 import { FormField } from "@/components/form-field";
 import { SelectField } from "@/components/select-field";
 import { NotificationStatusBadge } from "@/components/notification-status-badge";
+import { TelegramCard } from "@/components/telegram-card";
 
 const NOTIFICATION_STATUSES: readonly NotificationStatus[] = notificationStatusSchema.options;
 
@@ -110,9 +111,11 @@ export default function NotificationsPage() {
           Notifications
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Email, SMS, and in-app messages sent for this organization, newest first.
+          Telegram, email, SMS, and in-app messages sent for this organization, newest first.
         </p>
       </div>
+
+      <TelegramCard />
 
       <Card>
         <CardHeader>

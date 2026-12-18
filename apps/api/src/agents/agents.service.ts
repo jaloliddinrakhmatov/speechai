@@ -41,6 +41,8 @@ export class AgentsService {
   async createTestSession(organizationId: string, agentId: string): Promise<TestSessionResponse> {
     const agent = await this.prisma.tenant.agent.findFirst({ where: { id: agentId } });
     if (!agent) throw Problems.notFound("Agent not found.");
+    // Test calls consume real minutes: refuse once a capped plan's monthly quota is used.
+    await this.planLimits.assertWithinCallQuota(organizationId);
 
     const ttl = this.config.get<number>("VOICE_TEST_SESSION_TTL_SECONDS") ?? 120;
     const exp = Math.floor(Date.now() / 1000) + ttl;

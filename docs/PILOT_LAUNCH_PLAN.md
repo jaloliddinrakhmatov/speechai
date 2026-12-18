@@ -1,4 +1,4 @@
-# OvozAI — Pilot Launch Plan (first 2–3 businesses, Uzbekistan)
+# SpeechAI — Pilot Launch Plan (first 2–3 businesses, Uzbekistan)
 
 > **Status:** 2026-10-22 · Companion to [`PRODUCTION_READINESS.md`](./PRODUCTION_READINESS.md) and
 > [`DEPLOYMENT_GUIDE.md`](./DEPLOYMENT_GUIDE.md). Nothing here is deployed, provisioned, or

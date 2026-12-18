@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   createSubscriptionRequestSchema,
   roleSatisfies,
+  type CallMinutesQuota,
   type PlanDto,
   type SubscriptionDto,
   type UsageSummaryResponse,
@@ -19,7 +20,13 @@ import {
   CardTitle,
 } from "@ovozai/ui";
 import { useAuth } from "@/lib/auth-context";
-import { createSubscription, getSubscription, getUsage, listPlans } from "@/lib/billing-api";
+import {
+  createSubscription,
+  getCallMinutesQuota,
+  getSubscription,
+  getUsage,
+  listPlans,
+} from "@/lib/billing-api";
 import { describeError } from "@/lib/form";
 import { formatDateTime } from "@/lib/datetime";
 import { formatMoney } from "@/lib/money";
@@ -178,6 +185,92 @@ function UsageCard({ usage, loading }: { usage: UsageSummaryResponse | null; loa
   );
 }
 
+const minutesFormatter = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
+
+/** Used / quota meter for the monthly call-minute cap, with the reset date and an upgrade CTA. */
+function QuotaCard({ quota, canUpgrade }: { quota: CallMinutesQuota; canUpgrade: boolean }) {
+  const resets = new Intl.DateTimeFormat("en-GB", {
+    timeZone: quota.timezone,
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(new Date(quota.resetsAt));
+  const limit = quota.limitMinutes;
+  const pct =
+    limit && limit > 0
+      ? Math.min(100, (quota.usedMinutes / limit) * 100)
+      : quota.exceeded
+        ? 100
+        : 0;
+  const near = !quota.exceeded && pct >= 80;
+  const barColor = quota.exceeded ? "bg-rose-400" : near ? "bg-amber-400" : "bg-indigo-400";
+
+  return (
+    <Card>
+      <CardHeader>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <CardTitle>Call minutes this month</CardTitle>
+            <CardDescription>
+              {limit === null
+                ? `Your ${quota.planCode} plan has no monthly minute cap.`
+                : `Resets on ${resets} (${quota.timezone}).`}
+            </CardDescription>
+          </div>
+          {quota.exceeded ? <Badge variant="destructive">Limit reached</Badge> : null}
+        </div>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <p className="text-sm">
+          <span className="font-display text-2xl font-semibold tabular-nums text-white">
+            {minutesFormatter.format(quota.usedMinutes)}
+          </span>
+          <span className="text-muted-foreground">
+            {limit === null ? " minutes used" : ` / ${minutesFormatter.format(limit)} minutes used`}
+          </span>
+        </p>
+        {limit !== null ? (
+          <div
+            role="meter"
+            aria-label="Call minutes used this month"
+            aria-valuemin={0}
+            aria-valuemax={limit}
+            aria-valuenow={Math.min(quota.usedMinutes, limit)}
+            className="h-2.5 overflow-hidden rounded-full bg-white/[0.06]"
+          >
+            <div className={`h-full rounded-full ${barColor}`} style={{ width: `${pct}%` }} />
+          </div>
+        ) : null}
+        {quota.exceeded ? (
+          <Alert variant="destructive">
+            New calls and test sessions are paused until {resets}. Upgrade to resume now.
+          </Alert>
+        ) : near ? (
+          <p className="text-sm text-amber-300">
+            {minutesFormatter.format(quota.remainingMinutes ?? 0)} minutes left this month.
+          </p>
+        ) : null}
+        {limit !== null ? (
+          canUpgrade ? (
+            <div>
+              <a
+                href="#change-plan"
+                className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-medium text-black transition-transform hover:-translate-y-px"
+              >
+                Upgrade plan →
+              </a>
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              Ask an organization owner to upgrade the plan.
+            </p>
+          )
+        ) : null}
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function BillingPage() {
   const { activeRole } = useAuth();
   const isAdmin = activeRole ? roleSatisfies(activeRole, "ADMIN") : false;
@@ -186,6 +279,7 @@ export default function BillingPage() {
   const [plans, setPlans] = useState<PlanDto[]>([]);
   const [subscription, setSubscription] = useState<SubscriptionDto | null>(null);
   const [usage, setUsage] = useState<UsageSummaryResponse | null>(null);
+  const [quota, setQuota] = useState<CallMinutesQuota | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -194,12 +288,15 @@ export default function BillingPage() {
     try {
       // Plans are visible to any member; the subscription and usage are
       // ADMIN-only, so skip those calls for VIEWER/MEMBER to avoid 403s.
-      const [planList, sub, usageSummary] = await Promise.all([
+      const [planList, sub, usageSummary, quotaStatus] = await Promise.all([
         listPlans(),
         isAdmin ? getSubscription() : Promise.resolve(null),
         isAdmin ? getUsage() : Promise.resolve(null),
+        // The meter is informative only; don't fail the page if it errors.
+        getCallMinutesQuota().catch(() => null),
       ]);
       setPlans(planList);
+      setQuota(quotaStatus);
       setSubscription(sub);
       setUsage(usageSummary);
     } catch (err) {
@@ -230,6 +327,8 @@ export default function BillingPage() {
       </div>
 
       {loadError ? <Alert variant="destructive">{loadError}</Alert> : null}
+
+      {quota ? <QuotaCard quota={quota} canUpgrade={isOwner} /> : null}
 
       <Card>
         <CardHeader>
@@ -292,7 +391,9 @@ export default function BillingPage() {
       ) : null}
 
       {isOwner && !loading ? (
-        <ChangePlanForm plans={plans} current={subscription} onChanged={reload} />
+        <div id="change-plan" className="scroll-mt-24">
+          <ChangePlanForm plans={plans} current={subscription} onChanged={reload} />
+        </div>
       ) : null}
 
       {isAdmin ? <UsageCard usage={usage} loading={loading} /> : null}

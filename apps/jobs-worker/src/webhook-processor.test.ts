@@ -51,8 +51,8 @@ describe("processWebhookJob", () => {
     expect(result.status).toBe("succeeded");
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const headers = fetchMock.mock.calls[0]![1].headers as Record<string, string>;
-    expect(headers["OvozAI-Signature"]).toMatch(/^t=\d+,v1=[0-9a-f]{64}$/);
-    expect(headers["OvozAI-Event"]).toBe("call.completed");
+    expect(headers["SpeechAI-Signature"]).toMatch(/^t=\d+,v1=[0-9a-f]{64}$/);
+    expect(headers["SpeechAI-Event"]).toBe("call.completed");
     expect(deliveryUpdate.mock.calls[0]![0].data.status).toBe("SUCCEEDED");
   });
 

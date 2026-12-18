@@ -1,9 +1,11 @@
 import {
   API_ROUTES,
+  callMinutesQuotaSchema,
   createSubscriptionRequestSchema,
   planDtoSchema,
   subscriptionDtoSchema,
   usageSummaryResponseSchema,
+  type CallMinutesQuota,
   type CreateSubscriptionRequest,
   type PlanDto,
   type SubscriptionDto,
@@ -44,4 +46,10 @@ export async function createSubscription(
 export async function getUsage(): Promise<UsageSummaryResponse> {
   const data = await apiFetch(API_ROUTES.billing.usage);
   return usageSummaryResponseSchema.parse(data);
+}
+
+/** `GET /billing/quota` — monthly call-minute quota (VIEWER+; `limitMinutes: null` = unlimited). */
+export async function getCallMinutesQuota(): Promise<CallMinutesQuota> {
+  const data = await apiFetch(API_ROUTES.billing.quota);
+  return callMinutesQuotaSchema.parse(data);
 }

@@ -6,6 +6,7 @@ export const JOB_QUEUES = {
   webhook: "webhook",
   usageRollup: "usage-rollup",
   retention: "retention",
+  callAnalysis: "call-analysis",
 } as const;
 export type JobQueue = (typeof JOB_QUEUES)[keyof typeof JOB_QUEUES];
 
@@ -49,3 +50,16 @@ export const retentionSweepJobSchema = z.object({
   organizationId: z.uuid(),
 });
 export type RetentionSweepJob = z.infer<typeof retentionSweepJobSchema>;
+
+/** Stable job name within the call-analysis queue. */
+export const CALL_ANALYSIS_JOB_NAME = "analyze-call" as const;
+
+/** Payload for a post-call analysis job. `force` re-runs a call that is already
+ *  analysed (dashboard "Re-run"); without it a DONE analysis is left untouched,
+ *  so duplicate end-of-call triggers are idempotent. */
+export const callAnalysisJobSchema = z.object({
+  callId: z.uuid(),
+  organizationId: z.uuid(),
+  force: z.boolean().optional(),
+});
+export type CallAnalysisJob = z.infer<typeof callAnalysisJobSchema>;

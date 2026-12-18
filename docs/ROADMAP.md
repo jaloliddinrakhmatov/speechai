@@ -1,8 +1,8 @@
-# OvozAI — Delivery Roadmap
+# SpeechAI — Delivery Roadmap
 
 > **Status:** Living document · **Last updated:** 2026-10-22 · **Current phase:** **Phase 7 — Hardening & compliance (complete) — all roadmap phases delivered**
 
-This roadmap sequences OvozAI from an empty repository to a hardened, compliant, production voice-receptionist platform. It is written for a **small team**: each phase delivers a **vertical slice** that is demonstrable end-to-end, keeps module boundaries clean so later phases plug in cleanly, and treats Uzbek speech quality and data privacy as early, continuous concerns rather than end-of-project surprises.
+This roadmap sequences SpeechAI from an empty repository to a hardened, compliant, production voice-receptionist platform. It is written for a **small team**: each phase delivers a **vertical slice** that is demonstrable end-to-end, keeps module boundaries clean so later phases plug in cleanly, and treats Uzbek speech quality and data privacy as early, continuous concerns rather than end-of-project surprises.
 
 Read alongside:
 
@@ -157,7 +157,7 @@ Let a business define *what the agent knows and how it behaves* — before it ca
 
 ### Goal
 
-The first time OvozAI actually answers a phone. Integrate LiveKit, stand up the `voice-worker`, wire **one** STT, LLM, and TTS provider each, and have an inbound call answered by the configured agent with a basic multilingual conversation — then persist the call and its transcript.
+The first time SpeechAI actually answers a phone. Integrate LiveKit, stand up the `voice-worker`, wire **one** STT, LLM, and TTS provider each, and have an inbound call answered by the configured agent with a basic multilingual conversation — then persist the call and its transcript.
 
 ### Scope & Deliverables
 
@@ -234,7 +234,7 @@ Move from "works in LiveKit dev" to "answers a real Uzbekistan phone number reli
 
 ### Goal
 
-Make OvozAI a commercial product: plans, subscriptions, metered usage, and payments; plus the external integrations (calendars, CRM) and notifications that make the receptionist genuinely useful to a business.
+Make SpeechAI a commercial product: plans, subscriptions, metered usage, and payments; plus the external integrations (calendars, CRM) and notifications that make the receptionist genuinely useful to a business.
 
 ### Scope & Deliverables
 
@@ -271,7 +271,7 @@ Make OvozAI a commercial product: plans, subscriptions, metered usage, and payme
 
 ### Goal
 
-Make OvozAI safe to run at scale and compliant with Uzbekistan's data-protection regime. Add the defense-in-depth tenancy backstop, data residency, full observability, proven scale, and the security/compliance controls expected of a production SaaS handling sensitive voice PII.
+Make SpeechAI safe to run at scale and compliant with Uzbekistan's data-protection regime. Add the defense-in-depth tenancy backstop, data residency, full observability, proven scale, and the security/compliance controls expected of a production SaaS handling sensitive voice PII.
 
 ### Scope & Deliverables
 

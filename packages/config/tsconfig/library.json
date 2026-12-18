@@ -1,6 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/tsconfig",
-  "display": "OvozAI Library",
+  "display": "SpeechAI Library",
   "extends": "./base.json",
   "compilerOptions": {
     "module": "ESNext",

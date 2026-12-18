@@ -13,6 +13,11 @@ const MANAGED = [
   "VOICE_MAX_TURNS_PER_CALL",
   "INTERNAL_SERVICE_TOKEN",
   "INTERNAL_HMAC_SECRET",
+  "VOICE_STT_PROVIDER",
+  "VOICE_TTS_PROVIDER",
+  "VOICE_STT_API_KEY",
+  "VOICE_TTS_API_KEY",
+  "ELEVENLABS_API_KEY",
 ];
 
 describe("loadVoiceWorkerConfig", () => {
@@ -66,5 +71,24 @@ describe("loadVoiceWorkerConfig", () => {
     process.env.INTERNAL_SERVICE_TOKEN = "a-strong-service-token-value-0123456789";
     process.env.INTERNAL_HMAC_SECRET = "a-strong-hmac-secret-value-0123456789abcdef";
     expect(() => loadVoiceWorkerConfig()).not.toThrow();
+  });
+
+  it("shares ELEVENLABS_API_KEY across modalities set to elevenlabs", () => {
+    process.env.ELEVENLABS_API_KEY = "sk_shared";
+    process.env.VOICE_STT_PROVIDER = "elevenlabs";
+    process.env.VOICE_TTS_PROVIDER = "neuronai";
+    process.env.VOICE_TTS_API_KEY = "nai_own";
+
+    const config = loadVoiceWorkerConfig();
+
+    expect(config.sttProvider).toBe("elevenlabs");
+    expect(config.sttApiKey).toBe("sk_shared");
+    expect(config.ttsApiKey).toBe("nai_own");
+
+    process.env.VOICE_STT_API_KEY = "sk_specific";
+    expect(loadVoiceWorkerConfig().sttApiKey).toBe("sk_specific");
+    process.env.ELEVENLABS_API_KEY = "";
+    delete process.env.VOICE_STT_API_KEY;
+    expect(loadVoiceWorkerConfig().sttApiKey).toBeUndefined();
   });
 });

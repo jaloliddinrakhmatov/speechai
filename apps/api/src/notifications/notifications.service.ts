@@ -8,6 +8,7 @@ import type {
 import { toNotificationDto } from "../common/mappers";
 import { PrismaService } from "../prisma/prisma.service";
 import { NOTIFICATION_PROVIDER } from "./notification.provider";
+import { TelegramService } from "./telegram.service";
 
 interface Page<T> {
   data: T[];
@@ -31,6 +32,7 @@ export class NotificationsService {
   constructor(
     private readonly prisma: PrismaService,
     @Inject(NOTIFICATION_PROVIDER) private readonly provider: NotificationProvider,
+    private readonly telegram: TelegramService,
   ) {}
 
   async list(query: NotificationListQuery): Promise<Page<NotificationDto>> {
@@ -95,5 +97,8 @@ export class NotificationsService {
         data: { status: "FAILED" },
       });
     }
+    // Fan out to the org's linked Telegram chat for the events it opted into
+    // (booked/rescheduled/canceled appointments, transfers). Best-effort.
+    await this.telegram.notifyEvent(organizationId, params.event, params.metadata);
   }
 }

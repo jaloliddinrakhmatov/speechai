@@ -25,7 +25,7 @@ test.describe("Phase 3 dashboard routes", () => {
       await page.goto(route);
       await expect(page).toHaveURL(/\/login/);
       await expect(
-        page.getByRole("heading", { name: /sign in to ovozai/i, level: 3 }),
+        page.getByRole("heading", { name: /sign in to speechai/i, level: 3 }),
       ).toBeVisible();
     });
   }

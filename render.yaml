@@ -1,4 +1,4 @@
-# Render Blueprint — OvozAI backend (api + voice-worker + Redis).
+# Render Blueprint — SpeechAI backend (api + voice-worker + Redis).
 # The web app deploys separately to Vercel; PostgreSQL is Neon (external, free).
 # The jobs-worker is omitted for the free demo (the knowledge base is pre-seeded,
 # so the voice agent, booking and dashboard all work). Redis (Render Key Value,
@@ -10,8 +10,14 @@
 # recreate ovozai-api / ovozai-voice / ovozai-redis with `region: frankfurt`.
 #
 # Secrets are NEVER committed — set the `sync: false` vars in the Render dashboard:
-#   ovozai-api:   DATABASE_URL, CORS_ORIGINS, APP_WEB_URL, VOICE_WS_PUBLIC_URL
+#   ovozai-api:   DATABASE_URL, CORS_ORIGINS, APP_WEB_URL, VOICE_WS_PUBLIC_URL,
+#                 TELEGRAM_BOT_TOKEN, TELEGRAM_BOT_USERNAME (optional: Telegram notifications)
 #   ovozai-voice: VOICE_API_URL, VOICE_STT_API_KEY, VOICE_LLM_API_KEY, VOICE_TTS_API_KEY
+# Post-call AI analysis runs in the jobs-worker (not deployed here). When you add it
+# as a Render background worker, give it DATABASE_URL, REDIS_URL, APP_WEB_URL,
+# ANTHROPIC_API_KEY (sync: false; unset → local heuristic analyzer),
+# CALL_ANALYSIS_MODEL (default claude-opus-5-5) and TELEGRAM_BOT_TOKEN (sync: false).
+# Without the jobs-worker, ended calls stay "Analysing…" (PENDING) in the dashboard.
 # INTERNAL_SERVICE_TOKEN / INTERNAL_HMAC_SECRET are generated on the api and shared
 # to the voice-worker via `fromService`, so the HMAC on the internal channel matches.
 services:
@@ -50,6 +56,18 @@ services:
       - key: APP_WEB_URL
         sync: false
       - key: VOICE_WS_PUBLIC_URL
+        sync: false
+      # Telegram notifications (optional; unset → "not configured").
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_BOT_USERNAME
+        sync: false
+      # Telegram AI receptionist (docs/TELEGRAM.md): this service's public https
+      # URL → customer bots use webhooks (a sleeping free instance can't long-poll).
+      - key: PUBLIC_API_URL
+        sync: false
+      # Encrypts stored customer bot tokens (openssl rand -hex 32). Required in production.
+      - key: SECRETS_ENCRYPTION_KEY
         sync: false
       - key: EMBEDDING_PROVIDER
         value: local
@@ -108,6 +126,12 @@ services:
         value: "100"
       - key: VOICE_MAX_TURNS_PER_CALL
         value: "16"
+      # Telegram AI receptionist: consumes the api's `telegram-update` queue.
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: ovozai-redis
+          property: connectionString
 
   # Free Render Key Value (Redis-compatible), reachable only on the private
   # network (empty allow-list). Must be in the same region as ovozai-api.

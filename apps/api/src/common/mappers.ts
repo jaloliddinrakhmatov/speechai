@@ -4,6 +4,7 @@ import type {
   ApiKey,
   Appointment,
   Call,
+  CallAnalysis,
   CallEvent,
   Customer,
   Invitation,
@@ -29,6 +30,7 @@ import type {
   AgentVersionDto,
   ApiKeyDto,
   AppointmentDto,
+  CallAnalysisDto,
   CallDto,
   CallEventDto,
   CustomerDto,
@@ -88,7 +90,9 @@ export function toMembershipDto(membership: Membership): MembershipDto {
   };
 }
 
-export function toMembershipWithUserDto(membership: Membership & { user: User }): MembershipWithUserDto {
+export function toMembershipWithUserDto(
+  membership: Membership & { user: User },
+): MembershipWithUserDto {
   return { ...toMembershipDto(membership), user: toUserDto(membership.user) };
 }
 
@@ -210,8 +214,40 @@ export function toAppointmentDto(appointment: Appointment): AppointmentDto {
   };
 }
 
-export function toCallDto(call: Call): CallDto {
+/** Headline analysis fields carried on call list items. */
+type CallAnalysisHeadline = Pick<CallAnalysis, "status" | "sentiment" | "outcome" | "qualityScore">;
+
+export function toCallAnalysisDto(analysis: CallAnalysis): CallAnalysisDto {
   return {
+    id: analysis.id,
+    callId: analysis.callId,
+    status: analysis.status,
+    summary: analysis.summary ?? null,
+    sentiment: analysis.sentiment ?? null,
+    intent: analysis.intent ?? null,
+    outcome: analysis.outcome ?? null,
+    qualityScore: analysis.qualityScore ?? null,
+    customerName: analysis.customerName ?? null,
+    followUpNeeded: analysis.followUpNeeded,
+    followUpNote: analysis.followUpNote ?? null,
+    model: analysis.model ?? null,
+    error: analysis.error ?? null,
+    analyzedAt: iso(analysis.analyzedAt),
+    createdAt: analysis.createdAt.toISOString(),
+    updatedAt: analysis.updatedAt.toISOString(),
+  };
+}
+
+export function toCallDto(call: Call, analysis?: CallAnalysisHeadline | null): CallDto {
+  return {
+    ...(analysis !== undefined
+      ? {
+          analysisStatus: analysis?.status ?? null,
+          sentiment: analysis?.sentiment ?? null,
+          outcome: analysis?.outcome ?? null,
+          qualityScore: analysis?.qualityScore ?? null,
+        }
+      : {}),
     id: call.id,
     organizationId: call.organizationId,
     agentId: call.agentId ?? null,
@@ -232,6 +268,7 @@ export function toCallDto(call: Call): CallDto {
     phoneNumberId: call.phoneNumberId ?? null,
     transferredTo: call.transferredTo ?? null,
     externalRef: call.externalRef ?? null,
+    channel: call.channel,
     createdAt: call.createdAt.toISOString(),
     updatedAt: call.updatedAt.toISOString(),
   };

@@ -60,6 +60,11 @@ async function bootstrap(): Promise<void> {
       { path: "internal/v1/calls/:id/tools/reschedule-appointment", method: RequestMethod.ALL },
       { path: "internal/v1/calls/:id/tools/cancel-appointment", method: RequestMethod.ALL },
       { path: "internal/v1/calls/:id/tools/transfer", method: RequestMethod.ALL },
+      // Telegram AI receptionist (voice-worker → API).
+      { path: "internal/v1/telegram/bots/:id/runtime", method: RequestMethod.ALL },
+      { path: "internal/v1/telegram/conversations", method: RequestMethod.ALL },
+      { path: "internal/v1/telegram/conversations/:id/contact", method: RequestMethod.ALL },
+      { path: "internal/v1/telegram/sweep", method: RequestMethod.ALL },
     ],
   });
   app.enableShutdownHooks();
@@ -70,7 +75,7 @@ async function bootstrap(): Promise<void> {
   const host = config.get<string>("API_HOST") ?? "0.0.0.0";
   await app.listen(port, host);
 
-  Logger.log(`OvozAI API ready at http://${host}:${port}/api/v1`, "Bootstrap");
+  Logger.log(`SpeechAI API ready at http://${host}:${port}/api/v1`, "Bootstrap");
 }
 
 void bootstrap();

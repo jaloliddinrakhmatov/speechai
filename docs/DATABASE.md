@@ -1,6 +1,6 @@
-# OvozAI — Database Design
+# SpeechAI — Database Design
 
-> Data model, persistence conventions, and multi-tenancy strategy for the OvozAI
+> Data model, persistence conventions, and multi-tenancy strategy for the SpeechAI
 > platform.
 >
 > **Status:** Target initial data model (Phase 1 ships a core subset — see
@@ -95,7 +95,7 @@ Seeds never fabricate PII in production and never seed customer/call data.
 
 ## 3. Multi-Tenancy Data Strategy
 
-OvozAI is a **multi-tenant SaaS** using a **shared database + shared schema**
+SpeechAI is a **multi-tenant SaaS** using a **shared database + shared schema**
 model. The tenant is the **`Organization`**.
 
 - Every tenant-scoped table carries a non-null **`organizationId`** foreign key to
@@ -314,7 +314,7 @@ See §7 for the full catalog.
 
 Tables are classified to drive encryption, access control, retention, and
 Uzbekistan data-localization decisions (see [docs/SECURITY.md](./SECURITY.md)).
-OvozAI processes personal data of callers and users; such data is stored on
+SpeechAI processes personal data of callers and users; such data is stored on
 infrastructure located to satisfy Uzbekistan's data-localization requirements,
 and recording/transcript access is audited.
 
