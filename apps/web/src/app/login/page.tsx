@@ -12,6 +12,14 @@ import { safeNextPath } from "@/lib/safe-redirect";
 import { FormField } from "@/components/form-field";
 import { AuthShell } from "@/components/landing/auth-shell";
 
+/**
+ * Public demo tenant (seeded with SEED_DEMO=true): shown on the sign-in page so
+ * visitors can explore without registering. Hide it with
+ * NEXT_PUBLIC_HIDE_DEMO_LOGIN=true (e.g. a real production deployment).
+ */
+const DEMO_CREDENTIALS = { email: "demo@ovozai.uz", password: "ovozai-demo" } as const;
+const SHOW_DEMO_LOGIN = process.env.NEXT_PUBLIC_HIDE_DEMO_LOGIN !== "true";
+
 /** Read a safe, same-app redirect target from the `?next=` query parameter. */
 function readNextParam(): string {
   if (typeof window === "undefined") return "/dashboard";
@@ -55,12 +63,11 @@ export default function LoginPage() {
     }
   }, [status, router]);
 
-  const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const signIn = async (credentials: { email: string; password: string }) => {
     setFormError(null);
     setFieldErrors({});
 
-    const parsed = loginRequestSchema.safeParse({ email, password });
+    const parsed = loginRequestSchema.safeParse(credentials);
     if (!parsed.success) {
       setFieldErrors(zodFieldErrors(parsed.error));
       return;
@@ -79,6 +86,17 @@ export default function LoginPage() {
     }
   };
 
+  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    void signIn({ email, password });
+  };
+
+  const useDemo = () => {
+    setEmail(DEMO_CREDENTIALS.email);
+    setPassword(DEMO_CREDENTIALS.password);
+    void signIn(DEMO_CREDENTIALS);
+  };
+
   return (
     <AuthShell
       title="Welcome back"
@@ -92,6 +110,30 @@ export default function LoginPage() {
         </>
       }
     >
+      {SHOW_DEMO_LOGIN ? (
+        <div className="mb-5 rounded-xl border border-[var(--lp-accent)]/30 bg-[var(--lp-accent)]/[0.07] p-4">
+          <p className="text-sm font-medium text-white">Try the live demo</p>
+          <p className="mt-1 text-xs text-white/60">
+            A sample beauty salon with an AI receptionist, calls and bookings — no sign-up needed.
+          </p>
+          <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+            <dt className="text-white/50">Email</dt>
+            <dd className="select-all font-mono text-white">{DEMO_CREDENTIALS.email}</dd>
+            <dt className="text-white/50">Password</dt>
+            <dd className="select-all font-mono text-white">{DEMO_CREDENTIALS.password}</dd>
+          </dl>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={submitting}
+            onClick={useDemo}
+            className="mt-3 w-full rounded-full border-white/20 bg-transparent text-white hover:bg-white/10"
+          >
+            Sign in with the demo account
+          </Button>
+        </div>
+      ) : null}
+
       <form className="flex flex-col gap-4" onSubmit={onSubmit} noValidate>
         {formError ? <Alert variant="destructive">{formError}</Alert> : null}
 

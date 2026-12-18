@@ -39,7 +39,7 @@ export function AuthShell({
       <div className="relative z-10 w-full max-w-sm">
         <Link href="/" className="mb-8 flex items-center justify-center gap-2">
           <span className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-[var(--lp-accent)] to-[var(--lp-accent-2)] text-sm font-bold text-black">
-            O
+            S
           </span>
           <span className="text-lg font-semibold tracking-tight">
             Speech<span className="text-white/50">AI</span>

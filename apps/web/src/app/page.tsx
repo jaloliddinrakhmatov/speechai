@@ -195,9 +195,9 @@ export default async function HomePage() {
                 className="lp-fade-up mt-6 max-w-xl text-pretty text-lg leading-relaxed text-white/60"
                 style={{ animationDelay: "160ms" }}
               >
-                SpeechAI answers your phone in Uzbek, Russian, and English — booking
-                appointments, answering from your knowledge base, and handing off to a
-                human the moment a call needs one.
+                SpeechAI answers your phone in Uzbek, Russian, and English — booking appointments,
+                answering from your knowledge base, and handing off to a human the moment a call
+                needs one.
               </p>
 
               <div
@@ -356,9 +356,9 @@ export default async function HomePage() {
                 It sounds like your business — not a robot.
               </h2>
               <p className="mt-5 text-pretty leading-relaxed text-white/55">
-                Short, warm replies. It confirms the details, offers alternatives when a
-                time is taken, and books the appointment while the caller is still on the
-                line. Try it yourself in the dashboard before you ever go live.
+                Short, warm replies. It confirms the details, offers alternatives when a time is
+                taken, and books the appointment while the caller is still on the line. Try it
+                yourself in the dashboard before you ever go live.
               </p>
               <ul className="mt-7 flex flex-col gap-3">
                 {[
@@ -481,8 +481,8 @@ export default async function HomePage() {
                   Give your business a voice that never sleeps.
                 </h2>
                 <p className="mx-auto mt-5 max-w-lg text-pretty text-white/55">
-                  Set up your AI receptionist in minutes and test a real call in your
-                  browser — free.
+                  Set up your AI receptionist in minutes and test a real call in your browser —
+                  free.
                 </p>
                 <div className="mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row">
                   <Link
@@ -509,7 +509,7 @@ export default async function HomePage() {
         <div className="mx-auto flex w-full max-w-6xl flex-col items-center justify-between gap-4 px-5 py-8 text-sm text-white/40 sm:flex-row">
           <div className="flex items-center gap-2">
             <span className="grid h-6 w-6 place-items-center rounded-md bg-gradient-to-br from-[var(--lp-accent)] to-[var(--lp-accent-2)] text-xs font-bold text-black">
-              O
+              S
             </span>
             <span className="text-white/70">SpeechAI</span>
             <span>— AI voice agents for Uzbekistan</span>
@@ -621,7 +621,10 @@ function BackgroundFX() {
 function CallCard() {
   return (
     <div className="lp-float relative mx-auto max-w-md">
-      <div className="absolute -inset-4 rounded-[2rem] bg-gradient-to-br from-[rgba(var(--lp-accent-rgb),0.2)] to-[rgba(var(--lp-accent-2-rgb),0.1)] blur-2xl" aria-hidden />
+      <div
+        className="absolute -inset-4 rounded-[2rem] bg-gradient-to-br from-[rgba(var(--lp-accent-rgb),0.2)] to-[rgba(var(--lp-accent-2-rgb),0.1)] blur-2xl"
+        aria-hidden
+      />
       <div className="relative overflow-hidden rounded-[1.75rem] border border-white/10 bg-white/[0.03] p-6 backdrop-blur-xl">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -733,7 +736,13 @@ const WAVE = [30, 55, 80, 45, 95, 60, 35, 70, 100, 50, 75, 40, 85, 55, 30, 65, 9
 function CheckMark({ className = "" }: { className?: string }) {
   return (
     <svg className={className} width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden>
-      <path d="M20 6L9 17l-5-5" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+      <path
+        d="M20 6L9 17l-5-5"
+        stroke="currentColor"
+        strokeWidth="2.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
@@ -761,7 +770,11 @@ function GlobeIcon() {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden>
       <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.8" />
-      <path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18" stroke="currentColor" strokeWidth="1.8" />
+      <path
+        d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"
+        stroke="currentColor"
+        strokeWidth="1.8"
+      />
     </svg>
   );
 }
@@ -769,14 +782,24 @@ function CalendarIcon() {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden>
       <rect x="3" y="4" width="18" height="17" rx="2" stroke="currentColor" strokeWidth="1.8" />
-      <path d="M3 9h18M8 2v4M16 2v4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+      <path
+        d="M3 9h18M8 2v4M16 2v4"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }
 function BookIcon() {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden>
-      <path d="M4 5a2 2 0 0 1 2-2h12v18H6a2 2 0 0 1-2-2V5z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+      <path
+        d="M4 5a2 2 0 0 1 2-2h12v18H6a2 2 0 0 1-2-2V5z"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
       <path d="M8 3v18" stroke="currentColor" strokeWidth="1.8" />
     </svg>
   );
@@ -784,7 +807,13 @@ function BookIcon() {
 function HandoffIcon() {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden>
-      <path d="M4 12h12m0 0-4-4m4 4-4 4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      <path
+        d="M4 12h12m0 0-4-4m4 4-4 4"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
       <circle cx="20" cy="12" r="2" stroke="currentColor" strokeWidth="1.8" />
     </svg>
   );
@@ -792,15 +821,31 @@ function HandoffIcon() {
 function ChartIcon() {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden>
-      <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+      <path
+        d="M4 20V10M10 20V4M16 20v-7M22 20H2"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }
 function ShieldIcon() {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden>
-      <path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6l7-3z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
-      <path d="M9 12l2 2 4-4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      <path
+        d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6l7-3z"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M9 12l2 2 4-4"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }

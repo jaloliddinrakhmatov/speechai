@@ -82,7 +82,7 @@ export function DashboardSidebar({ onNavigate }: { onNavigate?: () => void }) {
         className="flex items-center gap-2.5 px-5 pb-4 pt-5"
       >
         <span className="grid h-8 w-8 place-items-center rounded-[10px] bg-gradient-to-br from-[var(--lp-accent)] to-[var(--lp-accent-2)] text-sm font-bold text-black shadow-[0_6px_20px_-6px_rgba(var(--lp-accent-2-rgb),0.7)]">
-          O
+          S
         </span>
         <span className="font-display text-[15px] font-semibold tracking-tight text-white">
           Speech<span className="text-white/40">AI</span>
